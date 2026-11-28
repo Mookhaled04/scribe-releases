@@ -10,7 +10,7 @@ import soundfile as sf
 RATE = 48_000
 LINES = [  # (track, voice, text): the other side on system, you on mic
     ("system", "Samantha", "Hi, thanks for joining. Can we review the launch plan for the Mac app today?"),
-    ("mic", "Daniel", "Sure. The build works on macOS twenty six and the installer opens the app."),
+    ("mic", "Daniel", "Sure. The build works on the new macOS and the installer opens the app."),
     ("system", "Samantha", "Great. What is left before we send it to the first tester?"),
     ("mic", "Daniel", "We need to test call audio on a real Mac and decide on signing with Apple."),
     ("system", "Samantha", "Okay. Please send the test build to Sara by Monday and I will review the notes on Tuesday."),

@@ -313,6 +313,7 @@ jobs:
             echo "CALL_DIR=$RUNNER_TEMP/call"
           } >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/out/shots"
+          sleep 1; touch "$RUNNER_TEMP/installed.marker"
           echo "installed $APP"
 
       - name: Desktop helpers
@@ -386,17 +387,33 @@ jobs:
           cat "$RUNNER_TEMP/out/shim.log"
           echo "local cloud at $URL"
 
-      - name: Build the test call audio
+      - name: Build the test call audio (the runner's Python, never the app's)
         run: |
-          "$PY" tools/.github/mac-call/make_call.py "$CALL_DIR" | tee "$RUNNER_TEMP/out/call.json"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q numpy soundfile
+          "$RUNNER_TEMP/venv/bin/python" tools/.github/mac-call/make_call.py "$CALL_DIR" | tee "$RUNNER_TEMP/out/call.json"
           cp "$CALL_DIR/script.txt" "$RUNNER_TEMP/out/"
 
-      - name: Film the screen
+      - name: Scribe.app is unchanged since install
         run: |
-          # covers the steps below; screencapture stops by itself at the limit
-          nohup screencapture -x -V 420 "$RUNNER_TEMP/out/test-call.mov" > "$RUNNER_TEMP/out/screencapture.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/film.pid"
-          sleep 2
+          changed="$(find "$APP" -newer "$RUNNER_TEMP/installed.marker" \( -type f -o -type d \) | head -20)"
+          if [ -n "$changed" ]; then echo "::error::the test changed files inside Scribe.app:"; echo "$changed"; exit 1; fi
+          echo 'no file inside Scribe.app changed since install'
+
+      - name: Film the screen (a frame every half second)
+        run: |
+          mkdir -p "$RUNNER_TEMP/frames"
+          cat > "$RUNNER_TEMP/film.sh" <<'SH'
+          #!/bin/bash
+          n=0
+          while [ ! -f "$1/stop" ]; do
+            screencapture -x -t jpg "$1/$(printf '%05d' $n).jpg" 2>/dev/null && n=$((n + 1))
+            sleep 0.35
+          done
+          SH
+          chmod +x "$RUNNER_TEMP/film.sh"
+          nohup "$RUNNER_TEMP/film.sh" "$RUNNER_TEMP/frames" > /dev/null 2>&1 &
+          sleep 2; ls "$RUNNER_TEMP/frames" | wc -l
 
       - name: Open Scribe and sign in to the test cloud
         run: |
@@ -446,11 +463,17 @@ jobs:
           echo "WER_EXIT=$?" >> "$GITHUB_ENV"
           cat "$RUNNER_TEMP/out/wer.txt"
 
-      - name: Stop filming and collect logs
+      - name: Stop filming, make the video, collect logs
         if: always()
         run: |
-          kill -INT "$(cat "$RUNNER_TEMP/film.pid" 2>/dev/null)" 2>/dev/null; sleep 4
-          ls -la "$RUNNER_TEMP/out/test-call.mov" 2>/dev/null || cat "$RUNNER_TEMP/out/screencapture.log"
+          touch "$RUNNER_TEMP/frames/stop"; sleep 2
+          frames=$(ls "$RUNNER_TEMP/frames"/*.jpg 2>/dev/null | wc -l | tr -d ' ')
+          echo "frames: $frames"
+          command -v ffmpeg >/dev/null || brew install -q ffmpeg >/dev/null
+          # about two frames a second were taken: played at 4 a second, the film runs twice as fast
+          ffmpeg -loglevel error -y -framerate 4 -i "$RUNNER_TEMP/frames/%05d.jpg" \
+            -vf "scale=1024:-2,format=yuv420p" -c:v libx264 -crf 26 -movflags +faststart "$RUNNER_TEMP/out/test-call.mp4"
+          ls -la "$RUNNER_TEMP/out/test-call.mp4"
           mkdir -p "$RUNNER_TEMP/out/app-data"
           (cd "$DATA" 2>/dev/null && find . -type f \( -name '*.log' -o -name '*.json' -o -name '*.txt' -o -name '*.md' \) -size -5M ! -path './models/*' -print0 | xargs -0 -I{} rsync -R {} "$RUNNER_TEMP/out/app-data/") || true
           pkill -f "$APP" || true
