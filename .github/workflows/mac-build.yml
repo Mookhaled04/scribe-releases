@@ -21,9 +21,14 @@ on:
         description: 'Also run the macOS regression tests'
         type: boolean
         default: true
+      from_run:
+        description: 'Skip building: smoke-test the dmg from this earlier Mac build run id'
+        required: false
+        default: ''
 
 permissions:
   contents: read
+  actions: read # download a dmg from an earlier run (from_run)
 
 concurrency:
   group: mac-build-${{ inputs.ref }}
@@ -34,7 +39,7 @@ env:
 
 jobs:
   test:
-    if: inputs.tests
+    if: inputs.tests && inputs.from_run == ''
     runs-on: macos-26
     timeout-minutes: 30
     env:
@@ -68,6 +73,7 @@ jobs:
           "$RUNNER_TEMP/scribe-audio-tap" --version
 
   build:
+    if: inputs.from_run == ''
     runs-on: macos-26
     timeout-minutes: 90
     env:
@@ -115,3 +121,129 @@ jobs:
           retention-days: 7
           compression-level: 0
           if-no-files-found: error
+
+  # Installs the built dmg like a tester does, opens Scribe on the runner's real macOS desktop, and
+  # keeps screenshots, the window list, the headless self-check report and the app's logs.
+  smoke:
+    needs: build
+    if: always() && (needs.build.result == 'success' || inputs.from_run != '')
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: meet-scribe-*-macos-arm64
+          path: ${{ runner.temp }}/dist
+          merge-multiple: true
+          run-id: ${{ inputs.from_run || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Desktop helpers (window list, click, key)
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools"
+          cat > "$RUNNER_TEMP/tools/desk.swift" <<'SWIFT'
+          import Cocoa
+          import ApplicationServices
+          // desk windows <owner>          -> one line per on-screen window: owner, title, x y w h
+          // desk click <x> <y>            -> left click at a screen point
+          // desk key <keycode> <cmd,shift> -> press a key with modifiers
+          // desk trusted                  -> whether this process may post input (Accessibility)
+          let a = CommandLine.arguments
+          func post(_ e: CGEvent?) { e?.post(tap: .cghidEventTap); usleep(60_000) }
+          switch a.count > 1 ? a[1] : "" {
+          case "windows":
+            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+            for w in list {
+              let owner = w[kCGWindowOwnerName as String] as? String ?? ""
+              if a.count > 2 && !owner.localizedCaseInsensitiveContains(a[2]) { continue }
+              let b = w[kCGWindowBounds as String] as? [String: Double] ?? [:]
+              let name = w[kCGWindowName as String] as? String ?? ""
+              print("\(owner)\t\(name)\t\(Int(b["X"] ?? 0)) \(Int(b["Y"] ?? 0)) \(Int(b["Width"] ?? 0)) \(Int(b["Height"] ?? 0))\tlayer=\(w[kCGWindowLayer as String] ?? 0)")
+            }
+          case "click":
+            let p = CGPoint(x: Double(a[2])!, y: Double(a[3])!)
+            post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left))
+            post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left))
+            post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left))
+          case "key":
+            var flags: CGEventFlags = []
+            if a.count > 3 { for m in a[3].split(separator: ",") { if m == "cmd" { flags.insert(.maskCommand) }; if m == "shift" { flags.insert(.maskShift) } } }
+            let code = CGKeyCode(Int(a[2])!)
+            let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true); down?.flags = flags; post(down)
+            let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false); up?.flags = flags; post(up)
+          case "trusted":
+            print(AXIsProcessTrusted() ? "accessibility: trusted" : "accessibility: NOT trusted (clicks and keys are ignored)")
+          default:
+            print("usage: desk windows|click|key|trusted"); exit(2)
+          }
+          SWIFT
+          swiftc -O "$RUNNER_TEMP/tools/desk.swift" -o "$RUNNER_TEMP/tools/desk"
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+
+      - name: Install from the dmg
+        run: |
+          set -euo pipefail
+          sw_vers; system_profiler SPDisplaysDataType | grep -E 'Resolution|Display Type' || true
+          DMG="$(ls "$RUNNER_TEMP"/dist/Meet-Scribe-*-arm64.dmg | head -1)"
+          echo "dmg: $(basename "$DMG") ($(du -h "$DMG" | cut -f1))"
+          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mnt"
+          ls "$RUNNER_TEMP/mnt"
+          APP_SRC="$(ls -d "$RUNNER_TEMP"/mnt/*.app | head -1)"
+          ditto "$APP_SRC" "/Applications/$(basename "$APP_SRC")"
+          hdiutil detach "$RUNNER_TEMP/mnt"
+          APP="/Applications/$(basename "$APP_SRC")"
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          echo "EXE=$APP/Contents/MacOS/$(defaults read "$APP/Contents/Info" CFBundleExecutable)" >> "$GITHUB_ENV"
+          codesign -dv "$APP" 2>&1 | grep -E 'Identifier|Signature|TeamIdentifier|Format' || true
+          codesign --verify --deep --strict "$APP" && echo 'codesign: verified (ad hoc)'
+          mkdir -p "$RUNNER_TEMP/out/shots"
+
+      - name: Headless self-check (paths, data, Python engine, pages)
+        run: |
+          set +e
+          SCRIBE_SELF_CHECK="$RUNNER_TEMP/out/self-check.json" "$EXE" > "$RUNNER_TEMP/out/self-check.stdout.txt" 2>&1 &
+          pid=$!
+          for i in $(seq 1 120); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          kill -0 $pid 2>/dev/null && { echo 'self-check still running after 120 s'; kill $pid; }
+          wait $pid; echo "exit: $?"
+          cat "$RUNNER_TEMP/out/self-check.json" 2>/dev/null || { echo 'no report written'; tail -50 "$RUNNER_TEMP/out/self-check.stdout.txt"; }
+
+      - name: Open Scribe and take screenshots
+        run: |
+          set +e
+          shot() { screencapture -x "$RUNNER_TEMP/out/shots/$1.png" && echo "shot $1"; desk windows Scribe | tee "$RUNNER_TEMP/out/shots/$1.windows.txt"; }
+          desk trusted | tee "$RUNNER_TEMP/out/accessibility.txt"
+          shot 00-desktop-before
+          open "$APP"
+          sleep 5;  shot 01-after-5s
+          sleep 15; shot 02-after-20s
+          sleep 25; shot 03-after-45s
+          pgrep -fl "$APP" > "$RUNNER_TEMP/out/processes.txt"; cat "$RUNNER_TEMP/out/processes.txt"
+          # click the middle of Scribe's largest window, then hide and show the overlay (Cmd+Shift+H)
+          read -r X Y W H <<< "$(desk windows Scribe | awk -F'\t' '{split($3,b," "); if (b[3]*b[4] > best) {best=b[3]*b[4]; print b[1], b[2], b[3], b[4]}}' | tail -1)"
+          if [ -n "$W" ]; then desk click $((X + W / 2)) $((Y + H / 2)); sleep 3; shot 04-after-click; fi
+          desk key 4 cmd,shift; sleep 3; shot 05-after-cmd-shift-h
+          desk key 4 cmd,shift; sleep 3; shot 06-after-cmd-shift-h-again
+          sleep 40; shot 07-after-90s
+          pgrep -f "$APP" > /dev/null && echo 'Scribe still running after 90 s' || echo 'Scribe is NOT running after 90 s'
+
+      - name: Collect the app's logs
+        if: always()
+        run: |
+          DATA="$HOME/Library/Application Support/Scribe"
+          ls -la "$DATA" 2>/dev/null
+          mkdir -p "$RUNNER_TEMP/out/app-data"
+          # logs and small state only: never models
+          (cd "$DATA" 2>/dev/null && find . -type f \( -name '*.log' -o -name '*.json' -o -name '*.txt' \) -size -5M ! -path './models/*' -print0 | xargs -0 -I{} rsync -R {} "$RUNNER_TEMP/out/app-data/") || true
+          find "$RUNNER_TEMP/out/app-data" -type f | head -50
+          ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i -E 'scribe|electron|python' && cp ~/Library/Logs/DiagnosticReports/*[Ss]cribe* "$RUNNER_TEMP/out/" 2>/dev/null || true
+          pkill -f "$APP" || true
+
+      - name: Keep the screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mac-smoke-${{ github.run_id }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
+          if-no-files-found: warn
