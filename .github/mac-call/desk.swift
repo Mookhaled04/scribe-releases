@@ -148,7 +148,7 @@ case "diag":
   let n = collect().count
   for l in lastSet { print(l) }
   print("labelled: \(n)")
-  for (r, c) in roles.sorted(by: { $0.value > $1.value }) { print("\(r)	\(c)") }
+  for (r, c) in roles.sorted(by: { $0.value > $1.value }) { print("\(r)\t\(c)") }
 case "trusted":
   print(AXIsProcessTrusted() ? "accessibility: trusted" : "accessibility: NOT trusted")
 default:
