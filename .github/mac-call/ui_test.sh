@@ -39,7 +39,10 @@ onboarding)
   # the step moves on by itself when the files are in
   waitfor 'Say hello.' 1200 download-done || exit 1
   shot 05-say-hello
-  # no microphone on the runner: the step's own way past the sound check
+  # no microphone on the runner: run the sound check (it reports no speech or no device),
+  # which turns on the step's own way past it
+  press 'Listen' 30 listen || exit 1
+  sleep 6; shot 05b-sound-check
   press 'Continue without a check|Continue' 30 say-hello || exit 1
   waitfor 'Play the sample call|Your practice call.' 120 practice || exit 1
   sleep 2; shot 06-practice-call
