@@ -94,7 +94,15 @@ let buttonRoles: Set<String> = ["AXButton", "AXLink", "AXMenuItem", "AXCheckBox"
 
 func find(_ wanted: String, buttonsOnly: Bool, seconds: Double) -> Item? {
   let deadline = Date().addingTimeInterval(seconds)
+  var tries = 0
   repeat {
+    // Chromium shows its page to Accessibility once the app is active: bring Scribe to the front
+    // now and then while waiting (another app, such as Finder or Safari, may hold the focus)
+    if tries % 10 == 0 {
+      for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleId) { app.activate() }
+      usleep(300_000)
+    }
+    tries += 1
     let all = collect().filter { matches($0, wanted) }
     let pick = buttonsOnly ? (all.first { buttonRoles.contains($0.role) && $0.enabled } ?? all.first { $0.enabled }) : all.first
     if let p = pick { return p }
