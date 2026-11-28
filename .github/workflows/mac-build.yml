@@ -1,0 +1,117 @@
+# Builds the Mac app (Apple Silicon, unsigned tester preview) from the private source repo, here in
+# the public releases repo where GitHub-hosted runner minutes and artifact storage are free.
+#
+# This repo holds no source. Each run checks out Mookhaled04/meet-scribe at the chosen ref with
+# SOURCE_READ_TOKEN, a fine-grained token with Contents: read-only on that one repo. The token is
+# not kept in the checkout (persist-credentials: false), and the workflow only runs by hand, so
+# forks and pull requests never see it. The build logs and the dmg are public; the source is not.
+#
+# Run: Actions > Mac build > Run workflow, or
+#   gh workflow run mac-build.yml -R Mookhaled04/scribe-releases -f ref=mac/port-rebase
+name: Mac build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or commit of Mookhaled04/meet-scribe to build'
+        required: true
+        default: mac/port-rebase
+      tests:
+        description: 'Also run the macOS regression tests'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-build-${{ inputs.ref }}
+  cancel-in-progress: true
+
+env:
+  SOURCE_REPO: Mookhaled04/meet-scribe
+
+jobs:
+  test:
+    if: inputs.tests
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install locked desktop dependencies
+        working-directory: hud-electron
+        run: npm ci --no-audit --no-fund
+      - name: Install test tools
+        run: python -m pip install pytest numpy soundfile sounddevice SoundCard cryptography psutil faster-whisper==1.2.1 onnxruntime==1.29.0
+      - name: macOS desktop regressions
+        working-directory: hud-electron
+        run: node --test --test-concurrency=1 test/policy.test.js test/engine_integrity_security.test.js test/host_integrity.test.js test/mac_menu.test.js test/mac_path.test.js test/about.test.js test/builder_config.test.js
+      - name: macOS engine regressions (real darwin platform, dummy Keychain)
+        run: python -m pytest -q tests/test_privacy_keychain.py tests/test_privacy_backend_status.py tests/test_privacy.py tests/test_voice_backend.py tests/test_policy.py tests/test_macos_audio.py tests/test_stt_profile.py
+      - name: Build the call-audio helper
+        run: |
+          swiftc -O -target arm64-apple-macos14.2 scripts/macos/scribe-audio-tap.swift -o "$RUNNER_TEMP/scribe-audio-tap"
+          "$RUNNER_TEMP/scribe-audio-tap" --version
+
+  build:
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      SCRIBE_MAC_SIGNING_POLICY: unsigned-preview
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+
+      - name: Build folder
+        # outside the checkout: build_macos.sh refuses to build inside the repo
+        run: |
+          echo "BUILD_ROOT=$RUNNER_TEMP/scribe-build" >> "$GITHUB_ENV"
+          echo "VERSION=$(node -p "require('./hud-electron/package.json').version")" >> "$GITHUB_ENV"
+          echo "COMMIT=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          df -h "$RUNNER_TEMP"
+
+      - name: Cache downloads
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ${{ env.BUILD_ROOT }}/downloads
+            ${{ env.BUILD_ROOT }}/cache/electron-builder
+          key: macos-build-${{ hashFiles('scripts/build_macos.sh', 'hud-electron/package-lock.json') }}
+          restore-keys: macos-build-
+
+      - name: Build
+        run: MIN_FREE_GB=4 scripts/build_macos.sh
+
+      - name: Keep the app on the run
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: meet-scribe-${{ env.VERSION }}-${{ env.COMMIT }}-macos-arm64
+          path: |
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/Meet-Scribe-*-arm64.dmg
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/Meet-Scribe-*-arm64-mac.zip
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/build-manifest.json
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
