@@ -50,9 +50,11 @@ onboarding)
   sleep 2; shot 06-practice-call
   optional 'Play the sample call' 10
   sleep 15; shot 07-practice-playing
-  # your line: no microphone, so skip it; the line writes itself
-  optional 'Skip my turn' 120
-  sleep 4; shot 08-practice-your-turn
+  # your line: "I'm ready" listens; with no microphone it hears nothing and offers "Skip my turn"
+  press 'I’m ready|I'"'"'m ready' 180 your-turn || exit 1
+  sleep 3; shot 08-practice-your-turn
+  press 'Skip my turn' 60 skip-turn || exit 1
+  sleep 4; shot 08b-turn-skipped
   press 'Ask*' 120 ask || exit 1
   sleep 12; shot 09-practice-answer
   press 'Continue' 120 practice-continue || exit 1
