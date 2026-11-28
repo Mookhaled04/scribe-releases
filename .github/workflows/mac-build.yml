@@ -25,8 +25,8 @@ on:
         description: 'Skip building: smoke-test the dmg from this earlier Mac build run id'
         required: false
         default: ''
-      call:
-        description: 'Also sign in to a local test cloud and run a recorded test call (video + transcript check)'
+      ui:
+        description: 'Also run the UI tests: sign in and onboarding, then a call from the overlay (filmed)'
         type: boolean
         default: true
 
@@ -35,7 +35,8 @@ permissions:
   actions: read # download a dmg from an earlier run (from_run)
 
 concurrency:
-  group: mac-build-${{ inputs.ref }}
+  # a test-only run (from_run) never cancels a build of the same branch
+  group: mac-build-${{ inputs.ref }}-${{ inputs.from_run }}
   cancel-in-progress: true
 
 env:
@@ -252,14 +253,16 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  # The test call: the installed app signs in to a local test cloud on the runner and records a
-  # two-person call played through the recorder's replay mode, while the screen is filmed. Ends
-  # with the transcript checked against the spoken script. No real account, key or microphone.
-  call:
+  # Two tests through the installed app's real windows, filmed: (1) sign in to a local test cloud
+  # and go through First Light, downloading the speech files with its own button; (2) press Start
+  # meeting in the overlay with a recorded two-person call, then check its transcript against the
+  # script. Buttons are found by their label (Accessibility), not by position. No real account,
+  # key or microphone.
+  ui:
     needs: build
-    if: always() && inputs.call && (needs.build.result == 'success' || inputs.from_run != '')
+    if: always() && inputs.ui && (needs.build.result == 'success' || inputs.from_run != '')
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       SHIM_PORT: '47811'
     steps:
@@ -290,80 +293,38 @@ jobs:
           run-id: ${{ inputs.from_run || github.run_id }}
           github-token: ${{ github.token }}
 
+      - name: Runner hardware
+        run: |
+          sw_vers
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize | paste -sd ' ' - | awk '{printf "chip: %s %s %s, cores: %s, memory: %.1f GB\n", $1, $2, $3, $4, $5/1073741824}'
+          system_profiler SPDisplaysDataType | grep -E 'Chipset|Metal|Resolution' || true
+
       - name: Install from the dmg
         run: |
           set -euo pipefail
           DMG="$(ls "$RUNNER_TEMP"/dist/Meet-Scribe-*-arm64.dmg | head -1)"
+          echo "dmg: $(basename "$DMG")"
           hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mnt" >/dev/null
           APP_SRC="$(ls -d "$RUNNER_TEMP"/mnt/*.app | head -1)"
           ditto "$APP_SRC" "/Applications/$(basename "$APP_SRC")"
           hdiutil detach "$RUNNER_TEMP/mnt" >/dev/null
           APP="/Applications/$(basename "$APP_SRC")"
-          RES="$APP/Contents/Resources"
-          ENGINE="$RES/engine"
-          SCRIPT="$ENGINE/scribe.py"; [ -f "$SCRIPT" ] || SCRIPT="$ENGINE/scribe.pyc"
-          DATA="$HOME/Library/Application Support/Scribe"
           {
             echo "APP=$APP"
             echo "EXE=$APP/Contents/MacOS/$(defaults read "$APP/Contents/Info" CFBundleExecutable)"
-            echo "PY=$RES/python/bin/python3"
-            echo "ENGINE=$ENGINE"
-            echo "SCRIBE_CLI=$SCRIPT"
-            echo "DATA=$DATA"
+            echo "DATA=$HOME/Library/Application Support/Scribe"
             echo "CALL_DIR=$RUNNER_TEMP/call"
+            echo "OUT=$RUNNER_TEMP/out"
+            echo "DESK=$RUNNER_TEMP/tools/desk"
           } >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/out/shots"
+          mkdir -p "$RUNNER_TEMP/out/shots" "$RUNNER_TEMP/tools"
           sleep 1; touch "$RUNNER_TEMP/installed.marker"
           echo "installed $APP"
 
-      - name: Desktop helpers
+      - name: Desktop helper (find buttons by label, click, keys)
         run: |
-          mkdir -p "$RUNNER_TEMP/tools"
-          cat > "$RUNNER_TEMP/tools/desk.swift" <<'SWIFT'
-          import Cocoa
-          import ApplicationServices
-          let a = CommandLine.arguments
-          func post(_ e: CGEvent?) { e?.post(tap: .cghidEventTap); usleep(60_000) }
-          switch a.count > 1 ? a[1] : "" {
-          case "windows":
-            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-            for w in list {
-              let owner = w[kCGWindowOwnerName as String] as? String ?? ""
-              if a.count > 2 && !owner.localizedCaseInsensitiveContains(a[2]) { continue }
-              let b = w[kCGWindowBounds as String] as? [String: Double] ?? [:]
-              let name = w[kCGWindowName as String] as? String ?? ""
-              print("\(owner)\t\(name)\t\(Int(b["X"] ?? 0)) \(Int(b["Y"] ?? 0)) \(Int(b["Width"] ?? 0)) \(Int(b["Height"] ?? 0))\tlayer=\(w[kCGWindowLayer as String] ?? 0)")
-            }
-          case "click":
-            let p = CGPoint(x: Double(a[2])!, y: Double(a[3])!)
-            post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left))
-            post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left))
-            post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left))
-          default:
-            print("usage: desk windows|click"); exit(2)
-          }
-          SWIFT
-          swiftc -O "$RUNNER_TEMP/tools/desk.swift" -o "$RUNNER_TEMP/tools/desk"
-          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
-
-      - name: Download the speech models (the app's own downloader)
-        run: |
-          set -euo pipefail
-          export SCRIBE_ENGINE_DIR="$ENGINE" SCRIBE_DATA_DIR="$DATA" SCRIBE_MODELS_DIR="$DATA/models" SCRIBE_APP_MODE=installed PYTHONUTF8=1
-          mkdir -p "$DATA/models"
-          start=$(date +%s)
-          (cd "$ENGINE" && "$PY" -B "$SCRIBE_CLI" models-download | tail -3)
-          echo "download took $(( $(date +%s) - start )) s"
-          (cd "$ENGINE" && "$PY" -B "$SCRIBE_CLI" models-status)
-          du -sh "$DATA/models"
-
-      - name: Engine start time (first and second Python load)
-        run: |
-          for run in cold warm; do
-            start=$(date +%s)
-            (cd "$ENGINE" && "$PY" -B -c 'import numpy, soundfile, sherpa_onnx, transcribe_cpp; print("imports ok")')
-            echo "$run: $(( $(date +%s) - start )) s"
-          done | tee "$RUNNER_TEMP/out/engine-start.txt"
+          swiftc -O tools/.github/mac-call/desk.swift -o "$DESK"
+          "$DESK" trusted
 
       - name: Local test cloud and test sign-in
         run: |
@@ -375,30 +336,23 @@ jobs:
           nohup sh -c "sleep 7200 > '$RUNNER_TEMP/stack.in'" >/dev/null 2>&1 &
           # a dummy provider key: sign-in, the account and transcription never call a model
           GEMINI_API_KEY=ci-dummy-key-0000000000000000 OWNER_DIR="$RUNNER_TEMP/owner" \
-            nohup node src/cloud/dev/owner_stack.js < "$RUNNER_TEMP/stack.in" > "$RUNNER_TEMP/stack.out" 2> "$RUNNER_TEMP/out/cloud.log" &
+            nohup node src/cloud/dev/owner_stack.js < "$RUNNER_TEMP/stack.in" > "$RUNNER_TEMP/stack.out" 2> "$OUT/cloud.log" &
           for i in $(seq 1 60); do grep -q '^SCRIBE_OWNER_READY ' "$RUNNER_TEMP/stack.out" 2>/dev/null && break; sleep 1; done
           READY="$(grep '^SCRIBE_OWNER_READY ' "$RUNNER_TEMP/stack.out" | head -1 | cut -d' ' -f2-)"
-          [ -n "$READY" ] || { echo 'local cloud did not start'; cat "$RUNNER_TEMP/out/cloud.log"; exit 1; }
+          [ -n "$READY" ] || { echo 'local cloud did not start'; cat "$OUT/cloud.log"; exit 1; }
           TOKEN="$(node -e 'console.log(JSON.parse(process.argv[1]).token)' "$READY")"
           URL="$(node -e 'console.log(JSON.parse(process.argv[1]).url)' "$READY")"
           echo "::add-mask::$TOKEN"
-          SCRIBE_TEST_TOKEN="$TOKEN" nohup node tools/.github/mac-call/signin_shim.js "$SHIM_PORT" "$URL" > "$RUNNER_TEMP/out/shim.log" 2>&1 &
-          for i in $(seq 1 20); do grep -q SHIM_READY "$RUNNER_TEMP/out/shim.log" && break; sleep 0.5; done
-          cat "$RUNNER_TEMP/out/shim.log"
-          echo "local cloud at $URL"
+          SCRIBE_TEST_TOKEN="$TOKEN" nohup node tools/.github/mac-call/signin_shim.js "$SHIM_PORT" "$URL" > "$OUT/shim.log" 2>&1 &
+          for i in $(seq 1 20); do grep -q SHIM_READY "$OUT/shim.log" && break; sleep 0.5; done
+          cat "$OUT/shim.log"
 
       - name: Build the test call audio (the runner's Python, never the app's)
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q numpy soundfile
-          "$RUNNER_TEMP/venv/bin/python" tools/.github/mac-call/make_call.py "$CALL_DIR" | tee "$RUNNER_TEMP/out/call.json"
-          cp "$CALL_DIR/script.txt" "$RUNNER_TEMP/out/"
-
-      - name: Scribe.app is unchanged since install
-        run: |
-          changed="$(find "$APP" -newer "$RUNNER_TEMP/installed.marker" \( -type f -o -type d \) | head -20)"
-          if [ -n "$changed" ]; then echo "::error::the test changed files inside Scribe.app:"; echo "$changed"; exit 1; fi
-          echo 'no file inside Scribe.app changed since install'
+          "$RUNNER_TEMP/venv/bin/python" tools/.github/mac-call/make_call.py "$CALL_DIR" | tee "$OUT/call.json"
+          cp "$CALL_DIR/script.txt" "$OUT/"
 
       - name: Film the screen (a frame every half second)
         run: |
@@ -413,79 +367,66 @@ jobs:
           SH
           chmod +x "$RUNNER_TEMP/film.sh"
           nohup "$RUNNER_TEMP/film.sh" "$RUNNER_TEMP/frames" > /dev/null 2>&1 &
-          sleep 2; ls "$RUNNER_TEMP/frames" | wc -l
+          sleep 2; echo "frames so far: $(ls "$RUNNER_TEMP/frames" | wc -l)"
 
-      - name: Open Scribe and sign in to the test cloud
+      - name: Open Scribe
         run: |
-          set +e
-          shot() { screencapture -x "$RUNNER_TEMP/out/shots/$1.png"; desk windows Scribe > "$RUNNER_TEMP/out/shots/$1.windows.txt"; echo "shot $1"; }
           # the test cloud and the recorded call; everything else is the installed app as shipped
-          SCRIBE_CLOUD_URL="http://127.0.0.1:$SHIM_PORT" SCRIBE_REPLAY_DIR="$CALL_DIR" nohup "$EXE" > "$RUNNER_TEMP/out/app.stdout.txt" 2>&1 &
-          sleep 12; shot 10-welcome
-          # Sign in: the button sits at 419/677 of the welcome window's height (first smoke run)
-          read -r X Y W H <<< "$(desk windows Scribe | awk -F'\t' '{split($3,b," "); if (b[3]*b[4] > best) {best=b[3]*b[4]; print b[1], b[2], b[3], b[4]}}' | tail -1)"
-          desk click $((X + W / 2)) $((Y + H * 419 / 677)); sleep 10
-          shot 11-after-sign-in
-          # close the browser tab the sign-in opened, so Scribe is in front again
-          osascript -e 'quit app "Safari"' 2>/dev/null; sleep 4
-          open "$APP"; sleep 6
-          shot 12-signed-in
-          cat "$RUNNER_TEMP/out/shim.log"
+          SCRIBE_CLOUD_URL="http://127.0.0.1:$SHIM_PORT" SCRIBE_REPLAY_DIR="$CALL_DIR" nohup "$EXE" > "$OUT/app.stdout.txt" 2>&1 &
+          sleep 5; echo started
 
-      - name: Run the test call
-        run: |
-          set +e
-          shot() { screencapture -x "$RUNNER_TEMP/out/shots/$1.png"; desk windows Scribe > "$RUNNER_TEMP/out/shots/$1.windows.txt"; echo "shot $1"; }
-          export SCRIBE_ENGINE_DIR="$ENGINE" SCRIBE_DATA_DIR="$DATA" SCRIBE_MODELS_DIR="$DATA/models" SCRIBE_APP_MODE=installed PYTHONUTF8=1 SCRIBE_REPLAY_DIR="$CALL_DIR"
-          # the live transcript in a Terminal window next to Scribe, for the film
-          printf '#!/bin/bash\nclear; echo "Scribe live transcript (test call)"; echo; tail -n 40 -F "%s"\n' "$DATA/live/live_transcript.txt" > "$RUNNER_TEMP/live.command"
-          chmod +x "$RUNNER_TEMP/live.command"; open -a Terminal "$RUNNER_TEMP/live.command"; sleep 3
-          AUDIO_S=$(node -e 'console.log(Math.ceil(require(process.argv[1]).seconds))' "$RUNNER_TEMP/out/call.json")
-          (cd "$ENGINE" && "$PY" -B "$SCRIBE_CLI" start --title "Mac test call" --kind assistant --stt cohere --language en) | tee "$RUNNER_TEMP/out/start.json"
-          for t in 15 30 45; do sleep 15; shot "20-call-${t}s"; done
-          sleep $(( AUDIO_S > 45 ? AUDIO_S - 45 + 20 : 20 ))
-          shot 21-call-end
-          (cd "$ENGINE" && "$PY" -B "$SCRIBE_CLI" stop) | tee "$RUNNER_TEMP/out/stop.json"
-          for i in $(seq 1 36); do ls "$DATA"/meetings/*/outputs/transcript.md >/dev/null 2>&1 && break; sleep 5; done
-          sleep 5; shot 22-after-stop
-          open "$APP"; sleep 5; shot 23-scribe-after-call
+      - name: 'Test 1: sign in and onboarding (First Light)'
+        id: onboarding
+        run: bash tools/.github/mac-call/ui_test.sh onboarding
+
+      - name: 'Test 2: a call started from the overlay'
+        id: call
+        if: always() && steps.onboarding.outcome == 'success'
+        run: bash tools/.github/mac-call/ui_test.sh call
 
       - name: Check the transcript
+        if: always() && steps.call.outcome == 'success'
         run: |
           set +e
           T="$(ls -t "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | head -1)"
           [ -n "$T" ] || T="$(ls -t "$DATA"/meetings/*/transcripts/live.txt 2>/dev/null | head -1)"
           echo "transcript: $T"
-          cp "$T" "$RUNNER_TEMP/out/transcript.txt" 2>/dev/null
-          cat "$RUNNER_TEMP/out/transcript.txt"
-          echo
-          "$PY" tools/.github/mac-call/check_transcript.py "$RUNNER_TEMP/out/script.txt" "$RUNNER_TEMP/out/transcript.txt" 0.25 > "$RUNNER_TEMP/out/wer.txt"
+          cp "$T" "$OUT/transcript.txt" 2>/dev/null
+          cat "$OUT/transcript.txt"; echo
+          "$RUNNER_TEMP/venv/bin/python" tools/.github/mac-call/check_transcript.py "$OUT/script.txt" "$OUT/transcript.txt" 0.25 > "$OUT/wer.txt"
           echo "WER_EXIT=$?" >> "$GITHUB_ENV"
-          cat "$RUNNER_TEMP/out/wer.txt"
+          cat "$OUT/wer.txt"
+
+      - name: Scribe.app is unchanged since install
+        if: always()
+        run: |
+          changed="$(find "$APP" -newer "$RUNNER_TEMP/installed.marker" \( -type f -o -type d \) | head -20)"
+          if [ -n "$changed" ]; then echo "::error::files inside Scribe.app changed:"; echo "$changed"; exit 1; fi
+          echo 'no file inside Scribe.app changed since install'
 
       - name: Stop filming, make the video, collect logs
         if: always()
         run: |
           touch "$RUNNER_TEMP/frames/stop"; sleep 2
-          frames=$(ls "$RUNNER_TEMP/frames"/*.jpg 2>/dev/null | wc -l | tr -d ' ')
-          echo "frames: $frames"
+          echo "frames: $(ls "$RUNNER_TEMP/frames"/*.jpg 2>/dev/null | wc -l | tr -d ' ')"
           command -v ffmpeg >/dev/null || brew install -q ffmpeg >/dev/null
-          # about two frames a second were taken: played at 4 a second, the film runs twice as fast
-          ffmpeg -loglevel error -y -framerate 4 -i "$RUNNER_TEMP/frames/%05d.jpg" \
-            -vf "scale=1024:-2,format=yuv420p" -c:v libx264 -crf 26 -movflags +faststart "$RUNNER_TEMP/out/test-call.mp4"
-          ls -la "$RUNNER_TEMP/out/test-call.mp4"
-          mkdir -p "$RUNNER_TEMP/out/app-data"
-          (cd "$DATA" 2>/dev/null && find . -type f \( -name '*.log' -o -name '*.json' -o -name '*.txt' -o -name '*.md' \) -size -5M ! -path './models/*' -print0 | xargs -0 -I{} rsync -R {} "$RUNNER_TEMP/out/app-data/") || true
+          # about two frames a second were taken: played at 6 a second, the film runs three times as fast
+          ffmpeg -loglevel error -y -framerate 6 -i "$RUNNER_TEMP/frames/%05d.jpg" \
+            -vf "scale=1024:-2,format=yuv420p" -c:v libx264 -crf 24 -movflags +faststart "$OUT/ui-tests.mp4"
+          ls -la "$OUT/ui-tests.mp4"
+          mkdir -p "$OUT/app-data"
+          (cd "$DATA" 2>/dev/null && find . -type f \( -name '*.log' -o -name '*.json' -o -name '*.txt' -o -name '*.md' \) -size -5M ! -path './models/*' -print0 | xargs -0 -I{} rsync -R {} "$OUT/app-data/") || true
           pkill -f "$APP" || true
 
       - name: Keep the film, screenshots and logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: mac-call-${{ github.run_id }}
+          name: mac-ui-${{ github.run_id }}
           path: ${{ runner.temp }}/out
           retention-days: 7
           if-no-files-found: warn
 
       - name: Transcript within the limit
-        run: '[ "${WER_EXIT:-1}" = 0 ] || { cat "$RUNNER_TEMP/out/wer.txt"; exit 1; }'
+        if: always() && steps.call.outcome == 'success'
+        run: '[ "${WER_EXIT:-1}" = 0 ] || { cat "$OUT/wer.txt"; exit 1; }'

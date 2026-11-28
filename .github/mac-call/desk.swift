@@ -1,0 +1,141 @@
+// Desktop helper for the Mac UI tests: finds Scribe's buttons by their label through macOS
+// Accessibility (as VoiceOver reads them) and clicks them like a mouse. Test tooling only.
+//
+//   desk windows [owner]            on-screen windows: owner, title, x y w h
+//   desk click <x> <y>              left click at a screen point
+//   desk tree [file]                every labelled element of Scribe: role, label, x y w h
+//   desk has <label> [seconds]      exit 0 once an element with this label is on screen
+//   desk press <label> [seconds]    wait for a button-like element with this label, then click it
+//   desk trusted                    whether this process may read the UI and post clicks
+//
+// A label matches an element's title, description or value, ignoring case; a label ending in
+// "*" matches the start of the text. Several labels can be given as "A|B|C".
+import Cocoa
+import ApplicationServices
+
+let bundleId = "com.meetscribe.hud"
+let args = CommandLine.arguments
+
+func post(_ e: CGEvent?) { e?.post(tap: .cghidEventTap); usleep(60_000) }
+
+func click(_ p: CGPoint) {
+  post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left))
+  post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left))
+  post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left))
+}
+
+func attr(_ el: AXUIElement, _ name: String) -> AnyObject? {
+  var value: AnyObject?
+  return AXUIElementCopyAttributeValue(el, name as CFString, &value) == .success ? value : nil
+}
+
+func text(_ el: AXUIElement, _ name: String) -> String {
+  (attr(el, name) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+}
+
+func frame(_ el: AXUIElement) -> CGRect? {
+  guard let p = attr(el, kAXPositionAttribute), let s = attr(el, kAXSizeAttribute) else { return nil }
+  var point = CGPoint.zero, size = CGSize.zero
+  AXValueGetValue(p as! AXValue, .cgPoint, &point)
+  AXValueGetValue(s as! AXValue, .cgSize, &size)
+  return CGRect(origin: point, size: size)
+}
+
+struct Item { let role: String; let label: String; let rect: CGRect; let enabled: Bool }
+
+// Scribe's main process: the one that owns windows. Electron builds its page tree for
+// Accessibility only when asked (AXManualAccessibility), so ask first.
+func appElements() -> [AXUIElement] {
+  NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).map { app in
+    let el = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetAttributeValue(el, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    return el
+  }
+}
+
+func collect() -> [Item] {
+  var out: [Item] = []
+  var seen = 0
+  func walk(_ el: AXUIElement, _ depth: Int) {
+    seen += 1
+    if depth > 60 || seen > 20000 { return }
+    let role = text(el, kAXRoleAttribute)
+    let label = [text(el, kAXTitleAttribute), text(el, kAXDescriptionAttribute), text(el, kAXValueAttribute)]
+      .first { !$0.isEmpty } ?? ""
+    if !label.isEmpty, let r = frame(el), r.width > 0, r.height > 0 {
+      let enabled = (attr(el, kAXEnabledAttribute) as? Bool) ?? true
+      out.append(Item(role: role, label: label, rect: r, enabled: enabled))
+    }
+    if let kids = attr(el, kAXChildrenAttribute) as? [AXUIElement] { for k in kids { walk(k, depth + 1) } }
+  }
+  for app in appElements() {
+    if let wins = attr(app, kAXWindowsAttribute) as? [AXUIElement] { for w in wins { walk(w, 0) } }
+  }
+  return out
+}
+
+func matches(_ item: Item, _ wanted: String) -> Bool {
+  wanted.split(separator: "|").contains { raw in
+    let w = raw.trimmingCharacters(in: .whitespaces).lowercased()
+    let l = item.label.lowercased()
+    return w.hasSuffix("*") ? l.hasPrefix(String(w.dropLast())) : l == w
+  }
+}
+
+let buttonRoles: Set<String> = ["AXButton", "AXLink", "AXMenuItem", "AXCheckBox", "AXRadioButton", "AXPopUpButton"]
+
+func find(_ wanted: String, buttonsOnly: Bool, seconds: Double) -> Item? {
+  let deadline = Date().addingTimeInterval(seconds)
+  repeat {
+    let all = collect().filter { matches($0, wanted) }
+    let pick = buttonsOnly ? (all.first { buttonRoles.contains($0.role) && $0.enabled } ?? all.first { $0.enabled }) : all.first
+    if let p = pick { return p }
+    usleep(500_000)
+  } while Date() < deadline
+  return nil
+}
+
+switch args.count > 1 ? args[1] : "" {
+case "windows":
+  let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+  for w in list {
+    let owner = w[kCGWindowOwnerName as String] as? String ?? ""
+    if args.count > 2 && !owner.localizedCaseInsensitiveContains(args[2]) { continue }
+    let b = w[kCGWindowBounds as String] as? [String: Double] ?? [:]
+    let name = w[kCGWindowName as String] as? String ?? ""
+    print("\(owner)\t\(name)\t\(Int(b["X"] ?? 0)) \(Int(b["Y"] ?? 0)) \(Int(b["Width"] ?? 0)) \(Int(b["Height"] ?? 0))")
+  }
+case "click":
+  click(CGPoint(x: Double(args[2])!, y: Double(args[3])!))
+case "tree":
+  let lines = collect().map { "\($0.role)\t\($0.label.replacingOccurrences(of: "\n", with: " ").prefix(120))\t\(Int($0.rect.minX)) \(Int($0.rect.minY)) \(Int($0.rect.width)) \(Int($0.rect.height))\($0.enabled ? "" : "\tdisabled")" }
+  let body = lines.joined(separator: "\n") + "\n"
+  if args.count > 2 { try? body.write(toFile: args[2], atomically: true, encoding: .utf8) } else { print(body, terminator: "") }
+case "has":
+  let found = find(args[2], buttonsOnly: false, seconds: args.count > 3 ? Double(args[3])! : 0)
+  if let f = found { print("found \(f.role) \"\(f.label)\""); exit(0) }
+  print("not found: \(args[2])"); exit(1)
+case "press":
+  guard let f = find(args[2], buttonsOnly: true, seconds: args.count > 3 ? Double(args[3])! : 10) else {
+    print("no button: \(args[2])"); exit(1)
+  }
+  click(CGPoint(x: f.rect.midX, y: f.rect.midY))
+  print("pressed \(f.role) \"\(f.label)\" at \(Int(f.rect.midX)),\(Int(f.rect.midY))")
+case "key":
+  // desk key <keycode> [cmd,shift,alt]: e.g. 4 = H on a US layout
+  var flags: CGEventFlags = []
+  if args.count > 3 {
+    for m in args[3].split(separator: ",") {
+      if m == "cmd" { flags.insert(.maskCommand) }
+      if m == "shift" { flags.insert(.maskShift) }
+      if m == "alt" { flags.insert(.maskAlternate) }
+    }
+  }
+  let code = CGKeyCode(Int(args[2])!)
+  let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true); down?.flags = flags; post(down)
+  let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false); up?.flags = flags; post(up)
+case "trusted":
+  print(AXIsProcessTrusted() ? "accessibility: trusted" : "accessibility: NOT trusted")
+default:
+  print("usage: desk windows|click|tree|has|press|trusted"); exit(2)
+}
