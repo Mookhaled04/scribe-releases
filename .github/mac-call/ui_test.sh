@@ -11,6 +11,7 @@ log() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$OUT/ui-$phase.log"; }
 shot() {
   screencapture -x "$OUT/shots/$1.png"
   "$DESK" tree "$OUT/tree/$1.txt"
+  "$DESK" diag > "$OUT/tree/$1.diag.txt" 2>&1
   log "shot $1"
 }
 press() { # press <label> <seconds> <step name>
@@ -25,6 +26,7 @@ optional() { "$DESK" press "$1" "$2" > /dev/null 2>&1 && log "pressed optional '
 
 case "$phase" in
 onboarding)
+  "$DESK" diag | tee "$OUT/tree/00-start.diag.txt"
   waitfor 'Sign in' 90 welcome || exit 1
   shot 01-welcome
   press 'Sign in' 10 sign-in || exit 1

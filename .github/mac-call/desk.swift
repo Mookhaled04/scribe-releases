@@ -41,14 +41,21 @@ func frame(_ el: AXUIElement) -> CGRect? {
   return CGRect(origin: point, size: size)
 }
 
+var roles: [String: Int] = [:]
+
 struct Item { let role: String; let label: String; let rect: CGRect; let enabled: Bool }
 
 // Scribe's main process: the one that owns windows. Electron builds its page tree for
 // Accessibility only when asked (AXManualAccessibility), so ask first.
+// Chromium also builds it when an assistive app turns on AXEnhancedUserInterface; set both.
+var lastSet: [String] = []
 func appElements() -> [AXUIElement] {
-  NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).map { app in
+  lastSet = []
+  return NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).map { app in
     let el = AXUIElementCreateApplication(app.processIdentifier)
-    AXUIElementSetAttributeValue(el, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    let a = AXUIElementSetAttributeValue(el, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    let b = AXUIElementSetAttributeValue(el, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    lastSet.append("pid \(app.processIdentifier): AXManualAccessibility \(a.rawValue), AXEnhancedUserInterface \(b.rawValue)")
     return el
   }
 }
@@ -60,6 +67,7 @@ func collect() -> [Item] {
     seen += 1
     if depth > 60 || seen > 20000 { return }
     let role = text(el, kAXRoleAttribute)
+    roles[role, default: 0] += 1
     let label = [text(el, kAXTitleAttribute), text(el, kAXDescriptionAttribute), text(el, kAXValueAttribute)]
       .first { !$0.isEmpty } ?? ""
     if !label.isEmpty, let r = frame(el), r.width > 0, r.height > 0 {
@@ -134,6 +142,13 @@ case "key":
   let code = CGKeyCode(Int(args[2])!)
   let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true); down?.flags = flags; post(down)
   let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false); up?.flags = flags; post(up)
+case "diag":
+  // what Accessibility shows of Scribe right now: set results, then element counts by role
+  _ = collect(); usleep(1_500_000); roles = [:]
+  let n = collect().count
+  for l in lastSet { print(l) }
+  print("labelled: \(n)")
+  for (r, c) in roles.sorted(by: { $0.value > $1.value }) { print("\(r)	\(c)") }
 case "trusted":
   print(AXIsProcessTrusted() ? "accessibility: trusted" : "accessibility: NOT trusted")
 default:
