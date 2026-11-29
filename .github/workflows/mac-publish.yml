@@ -1,0 +1,53 @@
+# Attach a Mac dmg from a mac-build run to an existing release, with its SHA-256.
+# Adds files only: never creates, moves or deletes a release or tag, and never replaces a file
+# already there. The update files (latest.yml, daybreak.yml) are left as they are.
+name: mac-publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      from_run:
+        description: 'mac-build run id whose dmg to attach'
+        required: true
+        type: string
+      tag:
+        description: 'Existing release tag, for example v0.3.0-daybreak.4'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  attach:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: meet-scribe-*-macos-arm64
+          path: dist
+          merge-multiple: true
+          run-id: ${{ inputs.from_run }}
+          github-token: ${{ github.token }}
+
+      - name: Attach the dmg
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null
+          cd dist
+          DMG="$(ls Meet-Scribe-*-arm64.dmg | head -1)"
+          # the dmg's version must be the release's version
+          VER="${TAG#v}"
+          case "$DMG" in "Meet-Scribe-$VER-arm64.dmg") ;; *) echo "::error::$DMG is not version $VER"; exit 1 ;; esac
+          sha256sum "$DMG" > "$DMG.sha256"
+          cat "$DMG.sha256"
+          have="$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')"
+          for f in "$DMG" "$DMG.sha256"; do
+            if printf '%s\n' "$have" | grep -qxF "$f"; then echo "::error::$f is already on $TAG"; exit 1; fi
+          done
+          gh release upload "$TAG" "$DMG" "$DMG.sha256" -R "$GITHUB_REPOSITORY"
+          echo "attached $DMG to $TAG"
