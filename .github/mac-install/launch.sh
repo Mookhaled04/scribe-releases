@@ -14,7 +14,9 @@ node .github/mac-install/watch_runtime.js "$APP" "$D/watch.json" "$STOP" > "$D/w
 WATCH=$!
 sleep 1
 T0=$(date +%s)
-if [ "$MODE" = open ]; then open "$APP" 2> "$D/open.stderr.txt"; echo "open exit: $?" > "$D/open.txt"
+# `open` waits while Gatekeeper's "could not verify" dialog is up, and nobody answers it here:
+# run it in the background and note whether it ever returned
+if [ "$MODE" = open ]; then ( open "$APP" 2> "$D/open.stderr.txt"; echo "open returned: exit $?" > "$D/open.txt" ) &
 else nohup "$EXE" > "$D/app.stdout.txt" 2>&1 & fi
 
 shot() { screencapture -x "$D/$1.png" 2>/dev/null; }
@@ -34,12 +36,17 @@ touch "$STOP"; wait $WATCH 2>/dev/null
 [ -f "$LOG" ] && tail -c +$((OFFSET + 1)) "$LOG" > "$D/debug.log"
 grep -E 'ENGINE_INTEGRITY|INTEGRITY|BOOTING|APP_PATHS|SINGLE_INSTANCE' "$D/debug.log" 2> /dev/null | cut -c1-600 > "$D/integrity.log"
 grep -o '"integrityCheck":{[^}]*}' "$D/debug.log" 2> /dev/null | head -1 >> "$D/integrity.log"
-log show --start "$(date -r "$T0" '+%Y-%m-%d %H:%M:%S')" --style compact \
+# the security log, bounded: log show can take minutes on a busy runner
+( log show --start "$(date -r "$T0" '+%Y-%m-%d %H:%M:%S')" --style compact \
   --predicate 'process == "syspolicyd" OR eventMessage CONTAINS[c] "translocat" OR eventMessage CONTAINS[c] "quarantine"' \
-  2> /dev/null | grep -i -E 'scribe|translocat|quarantin|assess|reject|allow' | head -200 > "$D/policy.log"
+  2> /dev/null | grep -i -E 'scribe|translocat|quarantin|assess|reject|allow' | head -200 > "$D/policy.log" ) &
+LOGPID=$!
+for i in $(seq 1 60); do kill -0 $LOGPID 2> /dev/null || break; sleep 1; done
+kill $LOGPID 2> /dev/null
 
 {
   echo "mode: $MODE"
+  [ "$MODE" = open ] && echo "open: $(cat "$D/open.txt" 2> /dev/null || echo 'still waiting (a dialog is up)')"
   if [ -n "$PROCS" ]; then echo 'running: yes'; else echo 'running: no'; fi
   if echo "$PROCS" | grep -q AppTranslocation; then echo 'translocated: yes'; else echo 'translocated: no'; fi
   echo "main process: $(echo "$PROCS" | grep -v -- '--type=' | head -1 | cut -c1-200)"
@@ -53,5 +60,8 @@ log show --start "$(date -r "$T0" '+%Y-%m-%d %H:%M:%S')" --style compact \
 pkill -f 'Scribe.app/Contents' 2> /dev/null
 for i in $(seq 1 20); do pgrep -f 'Scribe.app/Contents' > /dev/null || break; sleep 0.5; done
 pkill -9 -f 'Scribe.app/Contents' 2> /dev/null
+# close Gatekeeper's dialog if one is up, and any open(1) still waiting on it
+pkill -f "open $APP" 2> /dev/null
+osascript -e 'tell application "System Events" to key code 53' 2> /dev/null
 sleep 2
 exit 0

@@ -84,14 +84,20 @@ jobs:
           spctl -a -vv -t exec "$APP" 2>&1 | tee "$OUT/spctl.txt" || true
 
       - name: 'Launch 1: open it, quarantined (like Launchpad)'
+        if: always()
+        timeout-minutes: 6
         run: bash .github/mac-install/launch.sh quarantined-open open
 
       - name: 'Launch 2: if it did not start, run it directly, still quarantined'
+        if: always()
+        timeout-minutes: 6
         run: |
           if grep -q '^running: yes' "$OUT/quarantined-open/result.txt"; then echo 'launch 1 started Scribe; skipped'; exit 0; fi
           bash .github/mac-install/launch.sh quarantined-exec exec
 
       - name: 'Launch 3: quarantine removed (what fixed it for the tester)'
+        if: always()
+        timeout-minutes: 6
         run: |
           xattr -dr com.apple.quarantine "$APP"
           bash .github/mac-install/launch.sh unquarantined open
