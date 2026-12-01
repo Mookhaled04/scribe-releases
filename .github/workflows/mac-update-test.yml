@@ -1,0 +1,294 @@
+# Does a Mac Scribe signed with one self-signed certificate update itself, and keep its permissions?
+#
+# build:  makes a throwaway self-signed code-signing certificate inside the run (it never leaves the
+#         runner), then builds two versions of the chosen ref with it (A = <version>.801, B = .802),
+#         both with their update feed at http://127.0.0.1:8471/ (SCRIBE_TEST_UPDATE_FEED).
+# update: on macOS 26 and 27, checks B's latest-mac.yml the way electron-updater reads it, checks
+#         B satisfies A's designated requirement (the test both Squirrel.Mac and macOS permissions
+#         use; the released ad hoc build is shown for contrast), installs A, serves B, lets A find,
+#         download and (on quit) install B, then opens the result and checks it is B, verified,
+#         and still the same app to macOS.
+#
+# Run: gh workflow run mac-update-test.yml -R Mookhaled04/scribe-releases -f ref=mac/port-rebase
+name: Mac update test
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or commit of Mookhaled04/meet-scribe to build'
+        required: true
+        default: mac/port-rebase
+      from_run:
+        description: 'Skip building: test the builds from this earlier run id'
+        required: false
+        default: ''
+      control_tag:
+        description: 'A released ad hoc dmg, shown for contrast'
+        required: false
+        default: v0.3.0-daybreak.4
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  SOURCE_REPO: Mookhaled04/meet-scribe
+  FEED: http://127.0.0.1:8471/
+  IDENTITY: Scribe Update Test (throwaway)
+
+jobs:
+  build:
+    if: inputs.from_run == ''
+    runs-on: macos-26
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+
+      - name: Throwaway self-signed code-signing certificate
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/cert"; mkdir -p "$D"; cd "$D"
+          cat > req.cnf <<EOF
+          [req]
+          distinguished_name = dn
+          x509_extensions = ext
+          prompt = no
+          [dn]
+          CN = $IDENTITY
+          [ext]
+          basicConstraints = critical,CA:false
+          keyUsage = critical,digitalSignature
+          extendedKeyUsage = critical,codeSigning
+          EOF
+          /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -config req.cnf -keyout key.pem -out cert.pem
+          P="$(uuidgen)"
+          /usr/bin/openssl pkcs12 -export -inkey key.pem -in cert.pem -out cert.p12 -passout "pass:$P"
+          KC="$RUNNER_TEMP/test-signing.keychain-db"
+          security create-keychain -p "$P" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$P" "$KC"
+          security import cert.p12 -k "$KC" -P "$P" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$P" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          # trust it for code signing (a real self-signed release certificate is trusted the same way
+          # on the build Mac only; users' Macs never need to trust it)
+          sudo security authorizationdb write com.apple.trust-settings.admin allow
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain cert.pem
+          rm -f key.pem cert.p12
+          security find-identity -v -p codesigning
+          security find-identity -v -p codesigning | grep -qF "\"$IDENTITY\""
+
+      - name: Build folder
+        run: |
+          echo "BUILD_ROOT=$RUNNER_TEMP/scribe-build" >> "$GITHUB_ENV"
+          BASE="$(node -p "require('./hud-electron/package.json').version")"
+          echo "BASE=$BASE" >> "$GITHUB_ENV"
+          echo "VER_A=$BASE.801" >> "$GITHUB_ENV"
+          echo "VER_B=$BASE.802" >> "$GITHUB_ENV"
+          df -h "$RUNNER_TEMP"
+
+      - name: Cache downloads
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ${{ env.BUILD_ROOT }}/downloads
+            ${{ env.BUILD_ROOT }}/cache/electron-builder
+          key: macos-build-${{ hashFiles('scripts/build_macos.sh', 'hud-electron/package-lock.json') }}
+          restore-keys: macos-build-
+
+      - name: Build A and B with the same certificate
+        env:
+          SCRIBE_MAC_SIGNING_POLICY: self-signed
+          SCRIBE_MAC_IDENTITY: ${{ env.IDENTITY }}
+          SCRIBE_TEST_UPDATE_FEED: ${{ env.FEED }}
+        run: |
+          set -euo pipefail
+          setver() { node -e "const fs=require('fs');for(const f of ['hud-electron/package.json','hud-electron/package-lock.json']){const j=JSON.parse(fs.readFileSync(f,'utf8'));j.version=process.argv[1];if(j.packages&&j.packages['']) j.packages[''].version=process.argv[1];fs.writeFileSync(f,JSON.stringify(j,null,2)+'\n')}" "$1"; }
+          mkdir -p "$RUNNER_TEMP/out"
+          for V in "$VER_A" "$VER_B"; do
+            setver "$V"
+            echo "::group::build $V"
+            MIN_FREE_GB=4 scripts/build_macos.sh
+            echo "::endgroup::"
+            mkdir -p "$RUNNER_TEMP/out/$V"
+            cp "$BUILD_ROOT/$V"/Meet-Scribe-*-arm64.dmg "$BUILD_ROOT/$V"/Meet-Scribe-*-arm64-mac.zip* "$BUILD_ROOT/$V"/latest-mac.yml "$RUNNER_TEMP/out/$V/"
+            ls -la "$RUNNER_TEMP/out/$V"
+            # keep the disk: the next build only needs the caches
+            rm -rf "$BUILD_ROOT/$V"
+          done
+          git checkout -- hud-electron/package.json hud-electron/package-lock.json
+
+      - name: Keep both builds
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mac-update-builds
+          path: ${{ runner.temp }}/out
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+
+  update:
+    needs: build
+    if: always() && (needs.build.result == 'success' || inputs.from_run != '')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/mac-update
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: mac-update-builds
+          path: ${{ runner.temp }}/builds
+          run-id: ${{ inputs.from_run || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Versions
+        run: |
+          set -euo pipefail
+          sw_vers | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$OUT/shots"
+          ls "$RUNNER_TEMP/builds"
+          A="$(ls "$RUNNER_TEMP/builds" | sort | head -1)"; B="$(ls "$RUNNER_TEMP/builds" | sort | tail -1)"
+          echo "VER_A=$A" >> "$GITHUB_ENV"; echo "VER_B=$B" >> "$GITHUB_ENV"
+          echo "DATA=$HOME/Library/Application Support/Scribe" >> "$GITHUB_ENV"
+          echo "A=$A B=$B"
+
+      - name: 'Check 1: the update feed (latest-mac.yml)'
+        run: node .github/mac-update/check_feed.cjs "$RUNNER_TEMP/builds/$VER_B" "$VER_B" | tee "$OUT/feed.txt"
+
+      - name: 'Check 2: B is the same app as A to macOS'
+        run: |
+          set -euo pipefail
+          hdiutil attach "$(ls "$RUNNER_TEMP/builds/$VER_A"/*.dmg)" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mntA" > /dev/null
+          ditto "$RUNNER_TEMP/mntA/Scribe.app" /Applications/Scribe.app
+          hdiutil detach "$RUNNER_TEMP/mntA" > /dev/null
+          mkdir -p "$RUNNER_TEMP/B"; ditto -x -k "$(ls "$RUNNER_TEMP/builds/$VER_B"/*-mac.zip)" "$RUNNER_TEMP/B"
+          DR_A="$(codesign -d -r- /Applications/Scribe.app 2>&1 | sed -n 's/^designated => //p')"
+          DR_B="$(codesign -d -r- "$RUNNER_TEMP/B/Scribe.app" 2>&1 | sed -n 's/^designated => //p')"
+          {
+            echo "A signature: $(codesign -dv /Applications/Scribe.app 2>&1 | grep -E '^(Authority|Signature|TeamIdentifier)' | tr '\n' ' ')"
+            echo "A designated requirement: $DR_A"
+            echo "B designated requirement: $DR_B"
+            if codesign --verify --deep --strict -R="$DR_A" "$RUNNER_TEMP/B/Scribe.app" 2>&1; then echo 'B satisfies A: yes (Squirrel.Mac accepts it, permissions carry over)'; else echo 'B satisfies A: NO'; fi
+          } | tee "$OUT/signature.txt"
+          echo "DR_A=$DR_A" >> "$GITHUB_ENV"
+          grep -q 'B satisfies A: yes' "$OUT/signature.txt"
+
+      - name: 'Contrast: the released ad hoc build'
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ inputs.control_tag }}" -R "$GITHUB_REPOSITORY" -p '*-arm64.dmg' -D "$RUNNER_TEMP/control"
+          hdiutil attach "$(ls "$RUNNER_TEMP/control"/*.dmg)" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mntC" > /dev/null
+          {
+            echo "released ad hoc build: $(codesign -dv "$RUNNER_TEMP/mntC/Scribe.app" 2>&1 | grep -E '^Signature' )"
+            echo "its designated requirement: $(codesign -d -r- "$RUNNER_TEMP/mntC/Scribe.app" 2>&1 | sed -n 's/^designated => //p')"
+            echo '(a cdhash requirement matches only those exact bytes: every new version is a new app to macOS)'
+          } | tee "$OUT/control.txt"
+          hdiutil detach "$RUNNER_TEMP/mntC" > /dev/null || true
+
+      - name: Serve B on the update feed
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/feed"
+          cp "$RUNNER_TEMP/builds/$VER_B"/*-mac.zip* "$RUNNER_TEMP/builds/$VER_B/latest-mac.yml" "$RUNNER_TEMP/feed/"
+          # a prerelease version may ask for its channel's file
+          cp "$RUNNER_TEMP/feed/latest-mac.yml" "$RUNNER_TEMP/feed/daybreak-mac.yml"
+          cd "$RUNNER_TEMP/feed" && nohup python3 -m http.server 8471 --bind 127.0.0.1 > "$OUT/feed-server.log" 2>&1 &
+          for i in $(seq 1 20); do curl -fsS "${FEED}latest-mac.yml" > /dev/null 2>&1 && break; sleep 0.5; done
+          curl -fsS "${FEED}latest-mac.yml" | head -3
+
+      - name: 'Check 3: A finds, downloads and installs B'
+        timeout-minutes: 15
+        run: |
+          set +e
+          LOG="$DATA/logs/debug.log"
+          echo "A on disk: $(defaults read /Applications/Scribe.app/Contents/Info CFBundleShortVersionString)" | tee "$OUT/update.txt"
+          open /Applications/Scribe.app
+          sleep 10; screencapture -x "$OUT/shots/01-A-open.png"
+          # the updater checks 8 s after launch; wait for B to be downloaded (or an error)
+          for i in $(seq 1 300); do
+            grep -q -E 'Updater: New version .* has been downloaded|update-downloaded|Updater error' "$LOG" 2>/dev/null && break
+            grep -q '"update_ready"' "$DATA/logs/events.jsonl" 2>/dev/null && break
+            sleep 2
+          done
+          grep -E 'Updater|UPDATE|ENGINE_INTEGRITY' "$LOG" | cut -c1-300 | tee -a "$OUT/update.txt"
+          grep -E 'update_' "$DATA/logs/events.jsonl" 2>/dev/null | tee -a "$OUT/update.txt"
+          screencapture -x "$OUT/shots/02-A-downloaded.png"
+          # quit A: Squirrel.Mac's ShipIt replaces the app once A has exited (autoInstallOnAppQuit)
+          osascript -e 'tell application "Scribe" to quit' 2>&1 | tee -a "$OUT/update.txt"
+          for i in $(seq 1 60); do pgrep -f '/Applications/Scribe.app/Contents/MacOS' > /dev/null || break; sleep 1; done
+          for i in $(seq 1 120); do
+            [ "$(defaults read /Applications/Scribe.app/Contents/Info CFBundleShortVersionString 2>/dev/null)" = "$VER_B" ] && break
+            sleep 1
+          done
+          echo "on disk after quit: $(defaults read /Applications/Scribe.app/Contents/Info CFBundleShortVersionString 2>&1)" | tee -a "$OUT/update.txt"
+          SHIP="$HOME/Library/Caches/com.meetscribe.hud.ShipIt"
+          ls -la "$SHIP" 2>/dev/null | tee -a "$OUT/update.txt"
+          cp "$SHIP"/*.log "$OUT/" 2>/dev/null
+          tail -40 "$SHIP"/ShipIt_stderr.log 2>/dev/null | tee -a "$OUT/update.txt"
+          exit 0
+
+      - name: 'Check 4: the updated app is B, starts, and is still the same app to macOS'
+        timeout-minutes: 6
+        run: |
+          set +e
+          LOG="$DATA/logs/debug.log"
+          OFF=$(stat -f %z "$LOG" 2>/dev/null || echo 0)
+          NOW="$(defaults read /Applications/Scribe.app/Contents/Info CFBundleShortVersionString)"
+          open /Applications/Scribe.app
+          for i in $(seq 1 90); do tail -c +$((OFF + 1)) "$LOG" 2>/dev/null | grep -q ENGINE_INTEGRITY && break; sleep 1; done
+          sleep 3; screencapture -x "$OUT/shots/03-B-open.png"
+          {
+            echo "installed version: $NOW (expected $VER_B)"
+            echo "running: $(pgrep -f '/Applications/Scribe.app/Contents/MacOS' > /dev/null && echo yes || echo no)"
+            echo "integrity: $(tail -c +$((OFF + 1)) "$LOG" | grep ENGINE_INTEGRITY | tail -2 | cut -c1-300)"
+            codesign --verify --deep --strict /Applications/Scribe.app 2>&1 && echo 'signature intact: yes' || echo 'signature intact: NO'
+            codesign --verify -R="$DR_A" /Applications/Scribe.app 2>&1 && echo "satisfies A's requirement (permissions kept): yes" || echo "satisfies A's requirement: NO"
+          } | tee "$OUT/result.txt"
+          pkill -f '/Applications/Scribe.app/Contents' 2> /dev/null
+          grep -q "installed version: $VER_B " "$OUT/result.txt" && grep -q 'running: yes' "$OUT/result.txt" && grep -q 'verified' "$OUT/result.txt"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### ${{ matrix.os }}"
+            echo '```'
+            tail -3 "$OUT/feed.txt" 2>/dev/null
+            cat "$OUT/signature.txt" "$OUT/control.txt" "$OUT/result.txt" 2>/dev/null
+            echo '--- update log'
+            grep -v '^ *|' "$OUT/update.txt" 2>/dev/null | tail -30
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$OUT/app-logs"; cp "$DATA"/logs/*.log "$DATA"/logs/*.jsonl "$OUT/app-logs/" 2>/dev/null || true
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mac-update-${{ matrix.os }}-${{ github.run_id }}
+          path: ${{ github.workspace }}/out
+          retention-days: 7
+          if-no-files-found: warn

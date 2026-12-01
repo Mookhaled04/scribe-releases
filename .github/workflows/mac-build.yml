@@ -69,7 +69,7 @@ jobs:
         run: python -m pip install pytest numpy soundfile sounddevice SoundCard cryptography psutil faster-whisper==1.2.1 onnxruntime==1.29.0
       - name: macOS desktop regressions
         working-directory: hud-electron
-        run: node --test --test-concurrency=1 test/policy.test.js test/engine_integrity_security.test.js test/host_integrity.test.js test/mac_menu.test.js test/mac_path.test.js test/about.test.js test/builder_config.test.js
+        run: node --test --test-concurrency=1 test/policy.test.js test/engine_integrity_security.test.js test/host_integrity.test.js test/mac_menu.test.js test/mac_path.test.js test/mac_move.test.js test/about.test.js test/builder_config.test.js
       - name: macOS engine regressions (real darwin platform, dummy Keychain)
         run: python -m pytest -q tests/test_privacy_keychain.py tests/test_privacy_backend_status.py tests/test_privacy.py tests/test_voice_backend.py tests/test_policy.py tests/test_macos_audio.py tests/test_stt_profile.py
       - name: Build the call-audio helper
