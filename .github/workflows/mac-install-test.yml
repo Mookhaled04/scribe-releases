@@ -88,12 +88,17 @@ jobs:
         timeout-minutes: 6
         run: bash .github/mac-install/launch.sh quarantined-open open
 
-      - name: 'Launch 2: if it did not start, run it directly, still quarantined'
+      - name: 'Launch 2: after Open Anyway, still quarantined'
         if: always()
         timeout-minutes: 6
         run: |
-          if grep -q '^running: yes' "$OUT/quarantined-open/result.txt"; then echo 'launch 1 started Scribe; skipped'; exit 0; fi
-          bash .github/mac-install/launch.sh quarantined-exec exec
+          # Done, then System Settings > Privacy & Security > Open Anyway: macOS keeps the quarantine
+          # flag and sets its "user approved" bit (0x40), so the next open goes through. The app
+          # was never moved by Finder, so it still runs from a translocated copy.
+          APPROVED="00c3;${Q#*;}"
+          find "$APP" -exec xattr -w com.apple.quarantine "$APPROVED" {} + 2>/dev/null || true
+          echo "quarantine now: $(xattr -p com.apple.quarantine "$APP")"
+          bash .github/mac-install/launch.sh quarantined-approved open
 
       - name: 'Launch 3: quarantine removed (what fixed it for the tester)'
         if: always()

@@ -29,7 +29,8 @@ for i in $(seq 1 70); do
 done
 sleep 5; shot after-verdict
 
-PROCS="$(ps -axo pid,command | grep -i 'scribe' | grep -v -e grep -e launch.sh -e watch_runtime)"
+# Scribe's own processes only (not open(1) waiting on a dialog)
+PROCS="$(ps -axo pid,command | grep 'Scribe.app/Contents/' | grep -v -e grep -e launch.sh -e watch_runtime)"
 echo "$PROCS" > "$D/processes.txt"
 touch "$STOP"; wait $WATCH 2>/dev/null
 
