@@ -12,12 +12,15 @@ echo "SIP: $(csrutil status 2>&1)"
 grant() {
   local db="$1" service="$2"
   local sql="INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, flags) VALUES ('$service', 'com.meetscribe.hud', 0, 2, 3, 1, X'$HEX', 0);"
-  if sqlite3 "$db" "$sql" 2> /dev/null || sudo sqlite3 "$db" "$sql"; then
+  if sqlite3 "$db" "$sql" 2> "$RUNNER_TEMP/tcc-err.txt" || sudo sqlite3 "$db" "$sql" 2>> "$RUNNER_TEMP/tcc-err.txt"; then
     echo "granted $service ($db)"
     sqlite3 "$db" "SELECT service, client, auth_value, length(csreq) FROM access WHERE client = 'com.meetscribe.hud';" 2> /dev/null \
       || sudo sqlite3 "$db" "SELECT service, client, auth_value, length(csreq) FROM access WHERE client = 'com.meetscribe.hud';"
   else
-    echo "could not grant $service ($db)"
+    echo "could not grant $service ($db): $(tr '
+' ' ' < "$RUNNER_TEMP/tcc-err.txt")"
+    echo "  its columns: $(sqlite3 "$db" 'PRAGMA table_info(access);' 2>&1 | cut -d'|' -f2,3,4,5 | tr '
+' ' ')"
   fi
 }
 grant "$HOME/Library/Application Support/com.apple.TCC/TCC.db" kTCCServiceMicrophone

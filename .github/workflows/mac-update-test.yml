@@ -155,7 +155,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          sparse-checkout: .github/mac-update
+          sparse-checkout: |
+            .github/mac-update
+            .github/mac-call
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -231,6 +233,7 @@ jobs:
         run: |
           set +e
           LOG="$DATA/logs/debug.log"
+          DESK="$RUNNER_TEMP/desk"; swiftc -O .github/mac-call/desk.swift -o "$DESK" && "$DESK" trusted
           echo "A on disk: $(defaults read /Applications/Scribe.app/Contents/Info CFBundleShortVersionString)" | tee "$OUT/update.txt"
           open /Applications/Scribe.app
           sleep 10; screencapture -x "$OUT/shots/01-A-open.png"
@@ -244,14 +247,26 @@ jobs:
           grep -E 'update_' "$DATA/logs/events.jsonl" 2>/dev/null | tee -a "$OUT/update.txt"
           screencapture -x "$OUT/shots/02-A-downloaded.png"
           echo "A's permissions: $(grep MAC_PERMISSIONS "$LOG" | tail -1 | cut -c1-300)" | tee "$OUT/permissions-A.txt" | tee -a "$OUT/update.txt"
-          # quit A: Squirrel.Mac's ShipIt replaces the app once A has exited (autoInstallOnAppQuit)
-          osascript -e 'tell application "Scribe" to quit' 2>&1 | tee -a "$OUT/update.txt"
+          # what a person does: press Restart on the update card (the overlay; Cmd+Shift+H shows it).
+          # It runs quitAndInstall: Squirrel.Mac's ShipIt swaps the app and opens the new one.
+          if "$DESK" press 'Restart' 20 >> "$OUT/update.txt" 2>&1 || { "$DESK" key 4 cmd,shift; sleep 3; "$DESK" press 'Restart' 20 >> "$OUT/update.txt" 2>&1; }; then
+            echo 'pressed Restart' | tee -a "$OUT/update.txt"
+          else
+            echo 'no Restart button found: quitting instead (install on quit)' | tee -a "$OUT/update.txt"
+            "$DESK" tree "$OUT/ax-tree.txt" 2>/dev/null
+            screencapture -x "$OUT/shots/02b-no-restart.png"
+            osascript -e 'tell application "Scribe" to quit' 2>&1 | tee -a "$OUT/update.txt"
+          fi
           for i in $(seq 1 60); do pgrep -f '/Applications/Scribe.app/Contents/MacOS' > /dev/null || break; sleep 1; done
+          echo "A exited: $(pgrep -f '/Applications/Scribe.app/Contents/MacOS' > /dev/null && echo no || echo yes)" | tee -a "$OUT/update.txt"
           for i in $(seq 1 120); do
             [ "$(defaults read /Applications/Scribe.app/Contents/Info CFBundleShortVersionString 2>/dev/null)" = "$VER_B" ] && break
             sleep 1
           done
-          echo "on disk after quit: $(defaults read /Applications/Scribe.app/Contents/Info CFBundleShortVersionString 2>&1)" | tee -a "$OUT/update.txt"
+          echo "on disk after restart: $(defaults read /Applications/Scribe.app/Contents/Info CFBundleShortVersionString 2>&1)" | tee -a "$OUT/update.txt"
+          sleep 8; screencapture -x "$OUT/shots/02c-after-restart.png"
+          echo "running after restart: $(ps -axo command | grep '/Applications/Scribe.app/Contents/MacOS' | grep -v grep | head -1 | cut -c1-120)" | tee -a "$OUT/update.txt"
+          log show --last 5m --style compact --predicate 'process CONTAINS "ShipIt" OR eventMessage CONTAINS[c] "squirrel"' 2>/dev/null | tail -40 > "$OUT/shipit-system.log"
           SHIP="$HOME/Library/Caches/com.meetscribe.hud.ShipIt"
           ls -la "$SHIP" 2>/dev/null | tee -a "$OUT/update.txt"
           cp "$SHIP"/*.log "$OUT/" 2>/dev/null
@@ -263,6 +278,10 @@ jobs:
         run: |
           set +e
           LOG="$DATA/logs/debug.log"
+          # a fresh launch: whatever Restart opened is quit first, so its log lines are this launch's
+          osascript -e 'tell application "Scribe" to quit' > /dev/null 2>&1
+          for i in $(seq 1 30); do pgrep -f '/Applications/Scribe.app/Contents/MacOS' > /dev/null || break; sleep 1; done
+          pkill -f '/Applications/Scribe.app/Contents' 2> /dev/null; sleep 2
           OFF=$(stat -f %z "$LOG" 2>/dev/null || echo 0)
           NOW="$(defaults read /Applications/Scribe.app/Contents/Info CFBundleShortVersionString)"
           open /Applications/Scribe.app
