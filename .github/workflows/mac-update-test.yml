@@ -82,10 +82,10 @@ jobs:
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
           # trust it for code signing (a real self-signed release certificate is trusted the same way
           # on the build Mac only; users' Macs never need to trust it)
-          sudo security authorizationdb write com.apple.trust-settings.admin allow
-          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain cert.pem
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain cert.pem             || { echo 'admin trust failed; trying the user domain'; security add-trusted-cert -r trustRoot -p codeSign -k "$KC" cert.pem || true; }
           rm -f key.pem cert.p12
-          security find-identity -v -p codesigning
+          echo '--- all code-signing identities:'; security find-identity -p codesigning
+          echo '--- valid ones:'; security find-identity -v -p codesigning
           security find-identity -v -p codesigning | grep -qF "\"$IDENTITY\""
 
       - name: Build folder
