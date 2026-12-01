@@ -193,6 +193,9 @@ jobs:
           echo "DR_A=$DR_A" >> "$GITHUB_ENV"
           grep -q 'B satisfies A: yes' "$OUT/signature.txt"
 
+      - name: 'Grant A the microphone and screen recording (macOS permission database)'
+        run: bash .github/mac-update/grant_tcc.sh "$DR_A" | tee "$OUT/tcc.txt"
+
       - name: 'Contrast: the released ad hoc build'
         if: always()
         continue-on-error: true
@@ -236,6 +239,7 @@ jobs:
           grep -E 'Updater|UPDATE|ENGINE_INTEGRITY' "$LOG" | cut -c1-300 | tee -a "$OUT/update.txt"
           grep -E 'update_' "$DATA/logs/events.jsonl" 2>/dev/null | tee -a "$OUT/update.txt"
           screencapture -x "$OUT/shots/02-A-downloaded.png"
+          echo "A's permissions: $(grep MAC_PERMISSIONS "$LOG" | tail -1 | cut -c1-300)" | tee "$OUT/permissions-A.txt" | tee -a "$OUT/update.txt"
           # quit A: Squirrel.Mac's ShipIt replaces the app once A has exited (autoInstallOnAppQuit)
           osascript -e 'tell application "Scribe" to quit' 2>&1 | tee -a "$OUT/update.txt"
           for i in $(seq 1 60); do pgrep -f '/Applications/Scribe.app/Contents/MacOS' > /dev/null || break; sleep 1; done
@@ -266,7 +270,15 @@ jobs:
             echo "integrity: $(tail -c +$((OFF + 1)) "$LOG" | grep ENGINE_INTEGRITY | tail -2 | cut -c1-300)"
             codesign --verify --deep --strict /Applications/Scribe.app 2>&1 && echo 'signature intact: yes' || echo 'signature intact: NO'
             codesign --verify -R="$DR_A" /Applications/Scribe.app 2>&1 && echo "satisfies A's requirement (permissions kept): yes" || echo "satisfies A's requirement: NO"
+            cat "$OUT/permissions-A.txt" 2> /dev/null
+            echo "B's permissions: $(tail -c +$((OFF + 1)) "$LOG" | grep MAC_PERMISSIONS | tail -1 | cut -c1-300)"
           } | tee "$OUT/result.txt"
+          # the permission given to A must still be there for B (when the grant reached A at all)
+          if grep -q "A's permissions:.*\"microphone\":\"granted\"" "$OUT/result.txt"; then
+            grep -q "B's permissions:.*\"microphone\":\"granted\"" "$OUT/result.txt" && echo 'microphone kept across the update: yes' | tee -a "$OUT/result.txt"               || { echo 'microphone kept across the update: NO' | tee -a "$OUT/result.txt"; exit 1; }
+          else
+            echo "microphone: the grant never reached A, so the carry-over was not tested (see tcc.txt)" | tee -a "$OUT/result.txt"
+          fi
           pkill -f '/Applications/Scribe.app/Contents' 2> /dev/null
           grep -q "installed version: $VER_B " "$OUT/result.txt" && grep -q 'running: yes' "$OUT/result.txt" && grep -q 'verified' "$OUT/result.txt"
 
@@ -277,7 +289,7 @@ jobs:
             echo "### ${{ matrix.os }}"
             echo '```'
             tail -3 "$OUT/feed.txt" 2>/dev/null
-            cat "$OUT/signature.txt" "$OUT/control.txt" "$OUT/result.txt" 2>/dev/null
+            cat "$OUT/signature.txt" "$OUT/tcc.txt" "$OUT/control.txt" "$OUT/result.txt" 2>/dev/null
             echo '--- update log'
             grep -v '^ *|' "$OUT/update.txt" 2>/dev/null | tail -30
             echo '```'

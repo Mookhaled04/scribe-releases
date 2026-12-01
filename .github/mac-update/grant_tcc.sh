@@ -1,0 +1,28 @@
+#!/bin/bash
+# Gives Scribe A the microphone (and screen recording) the way System Settings records it: a row in
+# macOS's permission database (TCC) for com.meetscribe.hud, holding A's designated requirement.
+# macOS honours the row for any copy that satisfies that requirement, so after the update it should
+# still apply to B. grant_tcc.sh "<A's designated requirement>"
+set -u
+DR="$1"
+REQ="$RUNNER_TEMP/a.csreq"
+printf '%s' "$DR" | csreq -r- -b "$REQ" || { echo 'could not compile the requirement'; exit 1; }
+HEX="$(xxd -p "$REQ" | tr -d '\n')"
+echo "SIP: $(csrutil status 2>&1)"
+grant() {
+  local db="$1" service="$2"
+  local sql="INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, flags) VALUES ('$service', 'com.meetscribe.hud', 0, 2, 3, 1, X'$HEX', 0);"
+  if sqlite3 "$db" "$sql" 2> /dev/null || sudo sqlite3 "$db" "$sql"; then
+    echo "granted $service ($db)"
+    sqlite3 "$db" "SELECT service, client, auth_value, length(csreq) FROM access WHERE client = 'com.meetscribe.hud';" 2> /dev/null \
+      || sudo sqlite3 "$db" "SELECT service, client, auth_value, length(csreq) FROM access WHERE client = 'com.meetscribe.hud';"
+  else
+    echo "could not grant $service ($db)"
+  fi
+}
+grant "$HOME/Library/Application Support/com.apple.TCC/TCC.db" kTCCServiceMicrophone
+grant "/Library/Application Support/com.apple.TCC/TCC.db" kTCCServiceScreenCapture
+# the permission daemons read the database again when they start
+killall tccd 2> /dev/null; sudo killall tccd 2> /dev/null
+sleep 2
+exit 0
