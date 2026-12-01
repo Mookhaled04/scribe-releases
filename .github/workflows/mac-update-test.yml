@@ -121,7 +121,10 @@ jobs:
             MIN_FREE_GB=4 scripts/build_macos.sh
             echo "::endgroup::"
             mkdir -p "$RUNNER_TEMP/out/$V"
-            cp "$BUILD_ROOT/$V"/Meet-Scribe-*-arm64.dmg "$BUILD_ROOT/$V"/Meet-Scribe-*-arm64-mac.zip* "$BUILD_ROOT/$V"/latest-mac.yml "$RUNNER_TEMP/out/$V/"
+            # a generic feed names the file after the version's channel (daybreak-mac.yml); keep it
+            # as latest-mac.yml too, the name the GitHub feed uses
+            cp "$BUILD_ROOT/$V"/Meet-Scribe-*-arm64.dmg "$BUILD_ROOT/$V"/Meet-Scribe-*-arm64-mac.zip* "$BUILD_ROOT/$V"/*-mac.yml "$RUNNER_TEMP/out/$V/"
+            [ -f "$RUNNER_TEMP/out/$V/latest-mac.yml" ] || cp "$(ls "$RUNNER_TEMP/out/$V"/*-mac.yml | head -1)" "$RUNNER_TEMP/out/$V/latest-mac.yml"
             ls -la "$RUNNER_TEMP/out/$V"
             # keep the disk: the next build only needs the caches
             rm -rf "$BUILD_ROOT/$V"
@@ -215,9 +218,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/feed"
-          cp "$RUNNER_TEMP/builds/$VER_B"/*-mac.zip* "$RUNNER_TEMP/builds/$VER_B/latest-mac.yml" "$RUNNER_TEMP/feed/"
-          # a prerelease version may ask for its channel's file
-          cp "$RUNNER_TEMP/feed/latest-mac.yml" "$RUNNER_TEMP/feed/daybreak-mac.yml"
+          cp "$RUNNER_TEMP/builds/$VER_B"/*-mac.zip* "$RUNNER_TEMP/builds/$VER_B"/*-mac.yml "$RUNNER_TEMP/feed/"
+          # a prerelease version asks for its channel's file (daybreak-mac.yml); serve both names
+          [ -f "$RUNNER_TEMP/feed/daybreak-mac.yml" ] || cp "$RUNNER_TEMP/feed/latest-mac.yml" "$RUNNER_TEMP/feed/daybreak-mac.yml"
+          ls "$RUNNER_TEMP/feed"
           cd "$RUNNER_TEMP/feed" && nohup python3 -m http.server 8471 --bind 127.0.0.1 > "$OUT/feed-server.log" 2>&1 &
           for i in $(seq 1 20); do curl -fsS "${FEED}latest-mac.yml" > /dev/null 2>&1 && break; sleep 0.5; done
           curl -fsS "${FEED}latest-mac.yml" | head -3
