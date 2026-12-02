@@ -1,0 +1,168 @@
+# Security: the security gate, the complete test suites, the secret scan and the dependency audits
+# for one commit of the private source repo, on Ubuntu and Windows, on this public repo's free
+# runners. The private repo's own Security workflow ran the same steps on its paid minutes.
+#
+# Started by the private repo's Dispatch workflow (each pull request update and each push to main),
+# by Release (when no earlier run tested the same files), or by hand:
+#   gh workflow run security.yml -R Mookhaled04/scribe-releases -f ref=<branch, tag or commit>
+#
+# The run resolves the ref to one commit first and tests exactly that commit, so a branch that moves
+# while it runs cannot be marked as tested. When it passes it keeps security-passed.json (the commit
+# and its file tree, read from its own checkout) for 90 days: Release reuses a pass for the same file
+# tree instead of running the suites again.
+#
+# With the secret SCRIBE_BRIDGE_TOKEN (Commit statuses: write on the source repo), the result shows on
+# the source commit as "Security (scribe-releases)", so pull requests show it as a check.
+name: Security
+run-name: Security ${{ inputs.label || inputs.ref }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or commit of Mookhaled04/meet-scribe'
+        required: true
+        default: main
+      label:
+        description: 'What this run is for, shown in the run name (e.g. "PR #10 mac/port-rebase")'
+        required: false
+        default: ''
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+      label:
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_REPO: Mookhaled04/meet-scribe
+  STATUS_CONTEXT: Security (scribe-releases)
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.r.outputs.sha }}
+      tree: ${{ steps.r.outputs.tree }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+      - name: The commit this run tests
+        id: r
+        run: |
+          SHA="$(git rev-parse HEAD)"; TREE="$(git rev-parse 'HEAD^{tree}')"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"; echo "tree=$TREE" >> "$GITHUB_OUTPUT"
+          echo "testing $SOURCE_REPO $SHA (tree $TREE) for ${{ inputs.ref }}"
+      - name: Pending on the source commit
+        env:
+          GH_TOKEN: ${{ secrets.SCRIBE_BRIDGE_TOKEN }}
+          SHA: ${{ steps.r.outputs.sha }}
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo 'no SCRIBE_BRIDGE_TOKEN: the result is not posted to the source repo'; exit 0; }
+          gh api "repos/$SOURCE_REPO/statuses/$SHA" -f state=pending -f context="$STATUS_CONTEXT" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f description='Running on scribe-releases' > /dev/null \
+            || echo '::warning::could not post the pending status'
+
+  security:
+    needs: resolve
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      SCRIBE_REQUIRE_BROWSER: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ needs.resolve.outputs.sha }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm   # the download cache only; npm ci still installs from each lockfile
+          cache-dependency-path: |
+            hud-electron/package-lock.json
+            artifact-space/package-lock.json
+            cloud/package-lock.json
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install locked desktop dependencies
+        working-directory: hud-electron
+        run: npm ci --no-audit --no-fund
+      - name: Install locked Space bundle dependencies (gen_view.test.js renders the notes view kit)
+        working-directory: artifact-space
+        run: npm ci --no-audit --no-fund
+      - name: Install locked cloud dependencies (Clerk and Polar SDKs)
+        working-directory: cloud
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install test and audit tools
+        run: python -m pip install pytest pytest-xdist pip-audit numpy soundfile sounddevice SoundCard cryptography SecretStorage==3.5.0 jeepney==0.9.0 faster-whisper==1.2.1 onnxruntime==1.29.0 pyzmq==27.2.0 psutil==7.2.2
+      - name: Windows UI automation packages the installed app ships (tests/test_comtypes_cache.py)
+        if: runner.os == 'Windows'
+        run: python -m pip install comtypes==1.4.17 uiautomation==2.0.29
+      - name: Linux audio libraries for the complete test suite
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libportaudio2 libsndfile1 libpulse0
+      # --full runs the whole desktop and cloud suites (every security file included) and the Python
+      # suite on all cores
+      - name: Security gate, complete test suites, secret scan and dependency audits
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # read-only; lifts the API rate limit for the Electron check
+        run: node scripts/security/release_gate.cjs --online --publish --full
+      - name: Python syntax
+        run: python -m compileall -q scribe_core artifact-space/server.py
+
+  record:
+    needs: [resolve, security]
+    if: always() && needs.resolve.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: What passed
+        env:
+          RESULT: ${{ needs.security.result }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          TREE: ${{ needs.resolve.outputs.tree }}
+          REF: ${{ inputs.ref }}
+        run: |
+          mkdir -p out
+          printf '{"source":"%s","ref":"%s","sha":"%s","tree":"%s","run":%s,"result":"%s"}\n' \
+            "$SOURCE_REPO" "$REF" "$SHA" "$TREE" "$GITHUB_RUN_ID" "$RESULT" | tee out/security-passed.json
+      - name: Keep the pass for Release
+        if: needs.security.result == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: security-passed
+          path: out/security-passed.json
+          retention-days: 90
+      - name: Result on the source commit
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.SCRIBE_BRIDGE_TOKEN }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          RESULT: ${{ needs.security.result }}
+        run: |
+          [ -n "$GH_TOKEN" ] || exit 0
+          case "$RESULT" in success) S=success; D='Passed on scribe-releases' ;; cancelled) S=error; D='Cancelled' ;; *) S=failure; D='Failed on scribe-releases' ;; esac
+          gh api "repos/$SOURCE_REPO/statuses/$SHA" -f state="$S" -f context="$STATUS_CONTEXT" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f description="$D" > /dev/null \
+            || echo '::warning::could not post the status'
+      - name: Fail when the suites failed
+        run: '[ "${{ needs.security.result }}" = success ] || { echo "::error::Security did not pass"; exit 1; }'

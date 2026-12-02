@@ -1,0 +1,584 @@
+# Release: builds the Windows installer, the Linux packages (.rpm, Arch, .deb) and the Mac app for a
+# version tag of the private source repo, here on this public repo's free runners, attests them, and
+# publishes them to the tag's release in this repo. The private repo's own Release workflow did this
+# on paid minutes and, as a private user repo, could not attest builds.
+#
+# Started by the private repo's Dispatch workflow when a v* tag is pushed, or by hand:
+#   gh workflow run release.yml -R Mookhaled04/scribe-releases -f tag=v0.3.0-daybreak.4.10 [-f publish=true]
+#
+# Order:
+#   check     the tag is "v" + hud-electron/package.json's version and CHANGELOG.md has its section
+#   security  reuses a passing Security run of this repo whose security-passed.json names the same
+#             file tree (from its own checkout); otherwise runs Security now. Nothing builds without it.
+#   build     Windows, Linux and Mac at the same time, each attested (build provenance)
+#   publish   Windows creates the draft release (its update feed included); Linux and Mac join it; the
+#             update feeds go up after their packages. The draft goes public only when "publish" is
+#             ticked and every platform that built also published: installed apps read the newest
+#             release's feed, so a public release missing one platform's feed breaks its updates.
+#
+# Mac: built only when the tag has scripts/build_macos.sh, signed with the release certificate
+# (secrets MAC_CERT_P12, MAC_CERT_PASSWORD, pin MAC_CERT_SHA1; see mac-build.yml).
+#
+# Secrets: SOURCE_READ_TOKEN (Contents: read on the source repo), and for the Mac the certificate.
+# Publishing uses this run's own token (contents: write here); nothing writes to the source repo.
+name: Release
+run-name: Release ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag of Mookhaled04/meet-scribe, e.g. v0.3.0-daybreak.4.10'
+        required: true
+      publish:
+        description: 'Make the release public once every platform is on it (unticked: it stays a draft to check)'
+        type: boolean
+        default: false
+      windows:
+        description: 'Windows installer'
+        type: boolean
+        default: true
+      linux:
+        description: 'Linux packages'
+        type: boolean
+        default: true
+      mac:
+        description: 'Mac app (only when the tag has the Mac build)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# one run per tag; a second start for the same tag waits instead of uploading over a running one
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  SOURCE_REPO: Mookhaled04/meet-scribe
+  TAG: ${{ inputs.tag }}
+  SCRIBE_SIGNING_POLICY: ${{ vars.SCRIBE_SIGNING_POLICY || 'unsigned-preview' }}
+  SCRIBE_WINDOWS_PUBLISHER: ${{ vars.SCRIBE_WINDOWS_PUBLISHER }}
+  # Windows and Linux have no signing certificate yet: their releases carry the unsigned disclosure
+  ALLOW_UNSIGNED_PREVIEW: ${{ vars.SCRIBE_ALLOW_UNSIGNED_PREVIEW == 'true' }}
+  ALLOW_UNATTESTED_PREVIEW: 'false'
+  SCRIBE_PROVENANCE_POLICY: attested
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      sha: ${{ steps.v.outputs.sha }}
+      tree: ${{ steps.v.outputs.tree }}
+      has_mac: ${{ steps.v.outputs.has_mac }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: refs/tags/${{ env.TAG }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+      - name: Tag matches the app version
+        id: v
+        run: |
+          VERSION="$(node -p "require('./hud-electron/package.json').version")"
+          {
+            echo "version=$VERSION"
+            echo "sha=$(git rev-parse HEAD)"
+            echo "tree=$(git rev-parse 'HEAD^{tree}')"
+            [ -f scripts/build_macos.sh ] && echo 'has_mac=true' || echo 'has_mac=false'
+          } >> "$GITHUB_OUTPUT"
+          [ "$TAG" = "v$VERSION" ] || { echo "::error::tag $TAG does not match hud-electron/package.json version $VERSION (expected v$VERSION)"; exit 1; }
+          tr -d '\r' < CHANGELOG.md | grep -qxF "## $VERSION" || { echo "::error::CHANGELOG.md has no '## $VERSION' section (the release notes)"; exit 1; }
+          [ "$ALLOW_UNSIGNED_PREVIEW" = true ] || [ "$SCRIBE_SIGNING_POLICY" = signed ] \
+            || { echo '::error::Windows and Linux are unsigned: set the repository variable SCRIBE_ALLOW_UNSIGNED_PREVIEW=true to release them as an unsigned preview'; exit 1; }
+          if [ "$ALLOW_UNSIGNED_PREVIEW" = true ]; then [[ "$VERSION" == *-* ]] || { echo '::error::an unsigned preview must be a prerelease version'; exit 1; }; fi
+          echo "$TAG: $(git rev-parse HEAD) (tree $(git rev-parse 'HEAD^{tree}'))"
+
+  # Was this exact file tree already tested here? Only Security runs of this repo's own main-branch
+  # workflow count, and only by the tree their own checkout recorded.
+  tested:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - name: Find a passing Security run for this tree
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ needs.check.outputs.tree }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/security.yml/runs?status=success&branch=main&per_page=60" \
+            --jq '.workflow_runs[] | select(.conclusion == "success" and .path == ".github/workflows/security.yml" and .head_branch == "main" and .head_repository.full_name == env.GITHUB_REPOSITORY) | .id' > runs.txt
+          while read -r id; do
+            rm -rf "p/$id"
+            gh run download "$id" -R "$GITHUB_REPOSITORY" -n security-passed -D "p/$id" > /dev/null 2>&1 || continue
+            f="p/$id/security-passed.json"
+            if [ "$(jq -r '.result' "$f")" = success ] && [ "$(jq -r '.source' "$f")" = "$SOURCE_REPO" ] \
+               && [ "$(jq -r '.tree' "$f")" = "$TREE" ] && [ "$(jq -r '.run' "$f")" = "$id" ]; then
+              echo "::notice::$TAG has the same files as $(jq -r .sha "$f") ($(jq -r .ref "$f")), which passed Security in run $id; reusing it"
+              echo "run=$id" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done < runs.txt
+          echo "::notice::No passing Security run for this tree; running the suites"
+
+  security-suite:
+    needs: [check, tested]
+    if: needs.tested.outputs.run == ''
+    uses: ./.github/workflows/security.yml
+    with:
+      ref: ${{ needs.check.outputs.sha }}
+      label: release ${{ inputs.tag }}
+    secrets: inherit
+
+  # passes only when the suites passed in this run, or a passing run for the same tree was found
+  security:
+    needs: [check, tested, security-suite]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Security passed for this code
+        env:
+          CHECK: ${{ needs.check.result }}
+          TESTED: ${{ needs.tested.result }}
+          REUSED: ${{ needs.tested.outputs.run }}
+          SUITE: ${{ needs.security-suite.result }}
+        run: |
+          [ "$CHECK" = success ] || { echo '::error::the tag checks failed'; exit 1; }
+          if [ "$TESTED" = success ] && [ -n "$REUSED" ]; then echo "Reusing Security run $REUSED"; exit 0; fi
+          [ "$TESTED" = success ] && [ "$SUITE" = success ] || { echo "::error::Security did not pass for this code (lookup: $TESTED, suite: $SUITE)"; exit 1; }
+
+  windows:
+    needs: [check, security]
+    if: always() && needs.security.result == 'success' && inputs.windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write        # publish_release.ps1 creates the draft release here
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ needs.check.outputs.sha }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 0     # the build manifest records the commit and tag
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+
+      # pip installs the cp312 win_amd64 wheels for the app's embedded Python with this one
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        id: py
+        with:
+          python-version: '3.12'
+
+      - name: Build folder
+        # outside the checkout: build_installer.ps1 refuses to build inside the repo
+        run: |
+          "BUILD_ROOT=$env:RUNNER_TEMP\scribe-build" >> $env:GITHUB_ENV
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}
+
+      - name: Cache downloads
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ${{ env.BUILD_ROOT }}\downloads
+            ${{ env.BUILD_ROOT }}\cache\electron-builder
+          key: windows-build-${{ hashFiles('scripts/build_installer.ps1', 'hud-electron/package-lock.json') }}
+          restore-keys: windows-build-
+
+      - name: Build
+        env:
+          CSC_LINK: ${{ secrets.SCRIBE_WINDOWS_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.SCRIBE_WINDOWS_CSC_KEY_PASSWORD }}
+        # a build writes about 1.6 GB; the runner's work drive has less free than the owner's 8 GB rule
+        run: ./scripts/build_installer.ps1 -BuildRoot $env:BUILD_ROOT -BuildPython '${{ steps.py.outputs.python-path }}' -MinFreeGB 4
+
+      - name: Packaged Windows self-check
+        run: ./scripts/smoke_installed.ps1 -AppDir "$env:BUILD_ROOT\$env:VERSION\win-unpacked" -SmokeData "D:\scribe-build\ci-smoke-$env:GITHUB_RUN_ID"
+
+      - name: Install publisher verification tools
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          npm ci --prefix hud-electron --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Publisher dependency install failed' }
+          npm ci --prefix artifact-space --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Publisher Space dependency install failed' }
+          python -m pip install pytest pytest-xdist pip-audit numpy soundfile sounddevice SoundCard cryptography SecretStorage==3.5.0 jeepney==0.9.0 faster-whisper==1.2.1 onnxruntime==1.29.0 pyzmq==27.2.0 psutil==7.2.2 comtypes==1.4.17 uiautomation==2.0.29
+          if ($LASTEXITCODE -ne 0) { throw 'Publisher audit tool install failed' }
+
+      - name: Attest Windows artifacts
+        id: attest
+        uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661
+        with:
+          subject-path: |
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/Meet-Scribe-Setup-*.exe
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/Scribe-Setup-*.exe
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/*.yml
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/build-manifest.json
+
+      - name: Keep Windows provenance bundle
+        run: Copy-Item -LiteralPath '${{ steps.attest.outputs.bundle-path }}' -Destination "$env:BUILD_ROOT\$env:VERSION\provenance-windows.jsonl"
+
+      - name: Record and validate Windows provenance policy
+        run: node scripts/security/provenance_status.cjs "$env:BUILD_ROOT\$env:VERSION" win32
+
+      - name: Keep the installer on the run
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: meet-scribe-${{ env.VERSION }}-windows
+          path: |
+            ${{ env.BUILD_ROOT }}\${{ env.VERSION }}\Meet-Scribe-Setup-*.exe
+            ${{ env.BUILD_ROOT }}\${{ env.VERSION }}\Meet-Scribe-Setup-*.exe.blockmap
+            ${{ env.BUILD_ROOT }}\${{ env.VERSION }}\Scribe-Setup-*.exe
+            ${{ env.BUILD_ROOT }}\${{ env.VERSION }}\*.yml
+            ${{ env.BUILD_ROOT }}\${{ env.VERSION }}\build-manifest.json
+            ${{ env.BUILD_ROOT }}\${{ env.VERSION }}\provenance-windows.jsonl
+            ${{ env.BUILD_ROOT }}\${{ env.VERSION }}\provenance-status-windows.json
+          retention-days: 14
+          compression-level: 0
+
+      # a draft: Linux and Mac join it; "Make it public" below publishes it when publish is ticked
+      - name: Publish as a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # the security job above already passed for this code: the gate skips running its tests again
+          SCRIBE_SECURITY_PASSED_RUN: ${{ github.run_id }}
+        run: ./scripts/publish_release.ps1 -Draft -Repo $env:GITHUB_REPOSITORY -BuildRoot $env:BUILD_ROOT -AllowUnsignedPreview:($env:ALLOW_UNSIGNED_PREVIEW -eq 'true')
+
+  linux:
+    needs: [check, security]
+    if: always() && needs.security.result == 'success' && inputs.linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ needs.check.outputs.sha }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Build folder
+        # outside the checkout: build_linux.sh refuses to build inside the repo
+        run: echo "BUILD_ROOT=$RUNNER_TEMP/scribe-build" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+
+      - name: Packaging tools
+        run: |
+          sudo apt-get update -qq
+          # xvfb and the Electron runtime libraries: build_linux.sh starts the packaged app once (self-check)
+          sudo apt-get install -y -qq rpm libarchive-tools zstd rsync xvfb libgbm1 libnss3 libasound2t64 libgtk-3-0t64
+
+      # the build wants 8 GB free; the runner image's SDKs take most of its disk
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Cache downloads
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ${{ env.BUILD_ROOT }}/downloads
+            ${{ env.BUILD_ROOT }}/cache/electron-builder
+          key: linux-build-${{ hashFiles('scripts/build_linux.sh', 'hud-electron/package-lock.json') }}
+          restore-keys: linux-build-
+
+      - name: Build
+        run: scripts/build_linux.sh
+
+      - name: Attest Linux artifacts
+        id: attest
+        uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661
+        with:
+          subject-path: |
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/*.rpm
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/*.pkg.tar.zst
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/*.deb
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/*linux.yml
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/build-manifest.json
+
+      - name: Keep Linux provenance bundle
+        run: cp '${{ steps.attest.outputs.bundle-path }}' "$BUILD_ROOT/$VERSION/provenance-linux.jsonl"
+
+      - name: Record and validate Linux provenance policy
+        run: node scripts/security/provenance_status.cjs "$BUILD_ROOT/$VERSION" linux
+
+      - name: Keep the packages on the run
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: meet-scribe-${{ env.VERSION }}-linux
+          path: |
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/*.rpm
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/*.pkg.tar.zst
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/*.deb
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/latest-linux.yml
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/build-manifest.json
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/provenance-linux.jsonl
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/provenance-status-linux.json
+          retention-days: 14
+          compression-level: 0
+
+  mac:
+    needs: [check, security]
+    if: always() && needs.security.result == 'success' && inputs.mac && needs.check.outputs.has_mac == 'true'
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    outputs:
+      identity: ${{ steps.who.outputs.identity }}
+      policy: ${{ steps.who.outputs.policy }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ needs.check.outputs.sha }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      # this repo's signing script only; removed again before the build (the source checkout stays clean)
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: _signing
+          sparse-checkout: .github/mac-signing
+          persist-credentials: false
+
+      - name: Signing certificate
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          MAC_CERT_SHA1: ${{ vars.MAC_CERT_SHA1 }}
+        run: |
+          set -euo pipefail
+          if [ -n "$MAC_CERT_SHA1" ]; then bash _signing/.github/mac-signing/import_cert.sh release
+          else
+            echo '::notice::No Mac release certificate (MAC_CERT_SHA1): the ad hoc preview, which does not update itself'
+            echo 'SCRIBE_MAC_SIGNING_POLICY=unsigned-preview' >> "$GITHUB_ENV"
+          fi
+          rm -rf _signing
+
+      - name: Signing identity for the publisher
+        id: who
+        run: |
+          echo "policy=$SCRIBE_MAC_SIGNING_POLICY" >> "$GITHUB_OUTPUT"
+          echo "identity=${SCRIBE_MAC_IDENTITY:-}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+
+      - name: Build folder
+        run: echo "BUILD_ROOT=$RUNNER_TEMP/scribe-build" >> "$GITHUB_ENV"
+
+      - name: Cache downloads
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ${{ env.BUILD_ROOT }}/downloads
+            ${{ env.BUILD_ROOT }}/cache/electron-builder
+          key: macos-build-${{ hashFiles('scripts/build_macos.sh', 'hud-electron/package-lock.json') }}
+          restore-keys: macos-build-
+
+      - name: Build
+        run: MIN_FREE_GB=4 scripts/build_macos.sh
+
+      - name: Remove the signing keychain
+        if: always()
+        run: '[ -z "${SCRIBE_SIGNING_KEYCHAIN:-}" ] || security delete-keychain "$SCRIBE_SIGNING_KEYCHAIN" || true'
+
+      - name: Attest Mac artifacts
+        id: attest
+        uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661
+        with:
+          subject-path: |
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/Meet-Scribe-*-arm64.dmg
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/Meet-Scribe-*-arm64-mac.zip
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/*-mac.yml
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/build-manifest.json
+
+      - name: Keep Mac provenance bundle
+        run: cp '${{ steps.attest.outputs.bundle-path }}' "$BUILD_ROOT/$VERSION/provenance-macos.jsonl"
+
+      - name: Record and validate Mac provenance policy
+        run: node scripts/security/provenance_status.cjs "$BUILD_ROOT/$VERSION" darwin
+
+      - name: Keep the app on the run
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: meet-scribe-${{ env.VERSION }}-macos
+          path: |
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/Meet-Scribe-*-arm64.dmg
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/Meet-Scribe-*-arm64-mac.zip
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/Meet-Scribe-*-arm64-mac.zip.blockmap
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/*-mac.yml
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/build-manifest.json
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/provenance-macos.jsonl
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/provenance-status-macos.json
+          retention-days: 14
+          compression-level: 0
+
+  # After Windows, so they add to the release Windows created; without one they create a draft.
+  linux-publish:
+    needs: [check, security, windows, linux]
+    if: always() && needs.linux.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ needs.check.outputs.sha }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install publisher verification tools
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          npm ci --prefix hud-electron --no-audit --no-fund
+          npm ci --prefix artifact-space --no-audit --no-fund
+          python -m pip install pytest pytest-xdist pip-audit numpy soundfile sounddevice SoundCard cryptography SecretStorage==3.5.0 jeepney==0.9.0 faster-whisper==1.2.1 onnxruntime==1.29.0 pyzmq==27.2.0 psutil==7.2.2
+          sudo apt-get update -qq && sudo apt-get install -y -qq libportaudio2 libsndfile1 libpulse0
+      - name: Build folder
+        run: echo "BUILD_ROOT=$RUNNER_TEMP/scribe-build" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: meet-scribe-${{ env.VERSION }}-linux
+          path: ${{ env.BUILD_ROOT }}/${{ env.VERSION }}
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DRAFT: '--draft'
+          SCRIBE_SECURITY_PASSED_RUN: ${{ github.run_id }}
+        run: |
+          ARGS=()
+          [ "$ALLOW_UNSIGNED_PREVIEW" != true ] || ARGS+=(--allow-unsigned-preview)
+          scripts/publish_linux.sh $DRAFT "${ARGS[@]}"
+
+  # after Linux: two publishers must never both create the release when Windows did not
+  mac-publish:
+    needs: [check, security, windows, linux-publish, mac]
+    if: always() && needs.mac.result == 'success'
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      SCRIBE_MAC_SIGNING_POLICY: ${{ needs.mac.outputs.policy }}
+      SCRIBE_MAC_IDENTITY: ${{ needs.mac.outputs.identity }}
+      SCRIBE_MAC_CERT_SHA1: ${{ vars.MAC_CERT_SHA1 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ needs.check.outputs.sha }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install publisher verification tools
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          npm ci --prefix hud-electron --no-audit --no-fund
+          npm ci --prefix artifact-space --no-audit --no-fund
+          python -m pip install pytest pytest-xdist pip-audit numpy soundfile sounddevice SoundCard cryptography psutil==7.2.2 faster-whisper==1.2.1 onnxruntime==1.29.0 pyzmq==27.2.0
+      - name: Build folder
+        run: echo "BUILD_ROOT=$RUNNER_TEMP/scribe-build" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: meet-scribe-${{ env.VERSION }}-macos
+          path: ${{ env.BUILD_ROOT }}/${{ env.VERSION }}
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SCRIBE_SECURITY_PASSED_RUN: ${{ github.run_id }}
+        run: |
+          ARGS=(--draft)
+          [ "$SCRIBE_MAC_SIGNING_POLICY" != unsigned-preview ] || ARGS+=(--allow-unsigned-preview)
+          scripts/publish_macos.sh "${ARGS[@]}"
+
+  # Public only with every platform that was asked for on it: installed copies read the newest
+  # release's update feed, so a public release missing a platform's feed breaks that platform's updates.
+  make-public:
+    needs: [check, windows, linux, linux-publish, mac, mac-publish]
+    if: always() && inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Make it public
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WIN: ${{ needs.windows.result }}
+          LINUX: ${{ needs.linux-publish.result }}
+          MAC: ${{ needs.mac-publish.result }}
+          WANT_WIN: ${{ inputs.windows }}
+          WANT_LINUX: ${{ inputs.linux }}
+          WANT_MAC: ${{ inputs.mac && needs.check.outputs.has_mac == 'true' }}
+        run: |
+          ok=true
+          [ "$WANT_WIN" != true ] || [ "$WIN" = success ] || { echo "::error::Windows did not publish ($WIN)"; ok=false; }
+          [ "$WANT_LINUX" != true ] || [ "$LINUX" = success ] || { echo "::error::Linux did not publish ($LINUX)"; ok=false; }
+          [ "$WANT_MAC" != true ] || [ "$MAC" = success ] || { echo "::error::Mac did not publish ($MAC)"; ok=false; }
+          [ "$ok" = true ] || { echo '::error::The release stays a draft: fix the platform above and run Release again, or publish the draft by hand.'; exit 1; }
+          if [ "$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true ]; then
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false
+          fi
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url,isDraft,assets --jq '"\(.url) draft: \(.isDraft)\n" + ([.assets[].name] | join("\n"))'
