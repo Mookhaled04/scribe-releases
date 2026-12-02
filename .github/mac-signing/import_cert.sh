@@ -24,7 +24,9 @@ case "$MODE" in
     PIN="$(printf '%s' "${MAC_CERT_SHA1:-}" | tr 'A-F' 'a-f' | tr -d ' :')"
     [[ "$PIN" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::the repository variable MAC_CERT_SHA1 (40 hex) is not set: the release certificate must be pinned'; exit 1; }
     PASS="$MAC_CERT_PASSWORD"
-    printf '%s' "$MAC_CERT_P12" | base64 -D > "$D/cert.p12"
+    # one long line: macOS base64 -D refuses it; openssl -A reads it whole
+    printf '%s' "$MAC_CERT_P12" | tr -d '[:space:]' | "$SSL" base64 -d -A > "$D/cert.p12"
+    [ -s "$D/cert.p12" ] || { echo '::error::MAC_CERT_P12 is not base64'; exit 1; }
     "$SSL" pkcs12 -in "$D/cert.p12" -passin env:MAC_CERT_PASSWORD -nokeys -clcerts 2> /dev/null \
       | "$SSL" x509 -out "$D/cert.pem" 2> /dev/null || { echo '::error::MAC_CERT_P12 does not open with MAC_CERT_PASSWORD'; exit 1; }
     ;;
