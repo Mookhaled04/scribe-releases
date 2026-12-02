@@ -194,6 +194,11 @@ jobs:
             echo "A designated requirement: $DR_A"
             echo "B designated requirement: $DR_B"
             if codesign --verify --deep --strict -R="$DR_A" "$RUNNER_TEMP/B/Scribe.app" 2>&1; then echo 'B satisfies A: yes (Squirrel.Mac accepts it, permissions carry over)'; else echo 'B satisfies A: NO'; fi
+            # the sign-in key holder: the keychain trusts it by its CDHash, so A's and B's must match
+            KA="$(codesign -dvvv /Applications/Scribe.app/Contents/MacOS/scribe-keyring 2>&1 | sed -n 's/^CDHash=//p')"
+            KB="$(codesign -dvvv "$RUNNER_TEMP/B/Scribe.app/Contents/MacOS/scribe-keyring" 2>&1 | sed -n 's/^CDHash=//p')"
+            echo "key holder CDHash: A $KA, B $KB"
+            if [ -n "$KA" ] && [ "$KA" = "$KB" ]; then echo 'key holder unchanged: yes (no keychain prompt after the update)'; else echo 'key holder unchanged: NO'; fi
           } | tee "$OUT/signature.txt"
           echo "DR_A=$DR_A" >> "$GITHUB_ENV"
           grep -q 'B satisfies A: yes' "$OUT/signature.txt"
@@ -287,7 +292,11 @@ jobs:
           open /Applications/Scribe.app
           for i in $(seq 1 90); do tail -c +$((OFF + 1)) "$LOG" 2>/dev/null | grep -q ENGINE_INTEGRITY && break; sleep 1; done
           sleep 3; screencapture -x "$OUT/shots/03-B-open.png"
+          # a keychain password dialog is SecurityAgent on screen
+          AGENT="$(pgrep -x SecurityAgent > /dev/null && echo 'yes: a keychain or password dialog is up' || echo no)"
           {
+            echo "password dialog after the update: $AGENT"
+            echo "sign-in key: $(tail -c +$((OFF + 1)) "$LOG" | grep -E 'SECRET_BOX' | tail -3 | cut -c1-200 | paste -sd' ' -)"
             echo "installed version: $NOW (expected $VER_B)"
             echo "running: $(pgrep -f '/Applications/Scribe.app/Contents/MacOS' > /dev/null && echo yes || echo no)"
             echo "integrity: $(tail -c +$((OFF + 1)) "$LOG" | grep ENGINE_INTEGRITY | tail -2 | cut -c1-300)"
@@ -303,7 +312,7 @@ jobs:
             echo "microphone: the grant never reached A, so the carry-over was not tested (see tcc.txt)" | tee -a "$OUT/result.txt"
           fi
           pkill -f '/Applications/Scribe.app/Contents' 2> /dev/null
-          grep -q "installed version: $VER_B " "$OUT/result.txt" && grep -q 'running: yes' "$OUT/result.txt" && grep -q 'verified' "$OUT/result.txt"
+          grep -q "installed version: $VER_B " "$OUT/result.txt" && grep -q 'running: yes' "$OUT/result.txt" && grep -q 'verified' "$OUT/result.txt"             && grep -q 'password dialog after the update: no' "$OUT/result.txt" && grep -q 'SECRET_BOX helper key' "$OUT/result.txt"
 
       - name: Summary
         if: always()
