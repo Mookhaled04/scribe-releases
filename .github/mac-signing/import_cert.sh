@@ -79,7 +79,9 @@ KP="$(uuidgen)"
 security create-keychain -p "$KP" "$KC"
 security set-keychain-settings -lut 21600 "$KC"
 security unlock-keychain -p "$KP" "$KC"
-security import "$D/cert.p12" -k "$KC" -P "$PASS" -T /usr/bin/codesign -T /usr/bin/security > /dev/null
+# -x: the private key cannot be exported again: build steps (npm/pip install scripts) run while
+# this keychain is unlocked, and may at most ask codesign to sign, never copy the key out
+security import "$D/cert.p12" -k "$KC" -P "$PASS" -x -T /usr/bin/codesign > /dev/null
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KP" "$KC" > /dev/null
 security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
 sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$D/cert.pem"
