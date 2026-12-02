@@ -1,5 +1,13 @@
-# Builds the Mac app (Apple Silicon, unsigned tester preview) from the private source repo, here in
-# the public releases repo where GitHub-hosted runner minutes and artifact storage are free.
+# Builds the Mac app (Apple Silicon) from the private source repo, here in the public releases repo
+# where GitHub-hosted runner minutes and artifact storage are free.
+#
+# Signing (input `signing`):
+#   auto       the release certificate once the repository variable MAC_CERT_SHA1 is set (with the
+#              secrets MAC_CERT_P12 and MAC_CERT_PASSWORD, made by scripts/macos/make-release-cert.sh
+#              in the source repo); an ad hoc tester preview until then. Signed builds update
+#              themselves; ad hoc ones link to the new download.
+#   unsigned   always the ad hoc preview
+#   throwaway  a certificate made inside the run, to test the signed build; mac-publish refuses it
 #
 # This repo holds no source. Each run checks out Mookhaled04/meet-scribe at the chosen ref with
 # SOURCE_READ_TOKEN, a fine-grained token with Contents: read-only on that one repo. The token is
@@ -29,6 +37,11 @@ on:
         description: 'Also run the UI tests: sign in and onboarding, then a call from the overlay (filmed)'
         type: boolean
         default: true
+      signing:
+        description: 'auto: the release certificate once it is set up; unsigned: ad hoc; throwaway: a test certificate'
+        type: choice
+        options: [auto, unsigned, throwaway]
+        default: auto
 
 permissions:
   contents: read
@@ -81,8 +94,6 @@ jobs:
     if: inputs.from_run == ''
     runs-on: macos-26
     timeout-minutes: 90
-    env:
-      SCRIBE_MAC_SIGNING_POLICY: unsigned-preview
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -90,6 +101,37 @@ jobs:
           ref: ${{ inputs.ref }}
           token: ${{ secrets.SOURCE_READ_TOKEN }}
           persist-credentials: false
+
+      # this repo's signing script only; removed again before the build (the source checkout stays clean)
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: _signing
+          sparse-checkout: .github/mac-signing
+          persist-credentials: false
+
+      - name: Signing certificate
+        env:
+          SIGNING: ${{ inputs.signing }}
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          MAC_CERT_SHA1: ${{ vars.MAC_CERT_SHA1 }}
+        run: |
+          set -euo pipefail
+          IMPORT=_signing/.github/mac-signing/import_cert.sh
+          case "$SIGNING" in
+            unsigned) echo 'SCRIBE_MAC_SIGNING_POLICY=unsigned-preview' >> "$GITHUB_ENV"; echo 'ad hoc preview (asked for)' ;;
+            throwaway) bash "$IMPORT" throwaway ;;
+            auto)
+              # the pin is what says the release certificate is set up: from then on a missing or
+              # wrong secret fails the build instead of quietly shipping an ad hoc one
+              if [ -n "$MAC_CERT_SHA1" ]; then bash "$IMPORT" release
+              else
+                echo '::notice::No release certificate yet (repository variable MAC_CERT_SHA1): building the ad hoc preview, which does not update itself'
+                echo 'SCRIBE_MAC_SIGNING_POLICY=unsigned-preview' >> "$GITHUB_ENV"
+              fi ;;
+            *) echo "::error::unknown signing: $SIGNING"; exit 1 ;;
+          esac
+          rm -rf _signing
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -115,6 +157,10 @@ jobs:
       - name: Build
         run: MIN_FREE_GB=4 scripts/build_macos.sh
 
+      - name: Remove the signing keychain
+        if: always()
+        run: '[ -z "${SCRIBE_SIGNING_KEYCHAIN:-}" ] || security delete-keychain "$SCRIBE_SIGNING_KEYCHAIN" || true'
+
       - name: Keep the app on the run
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -122,6 +168,8 @@ jobs:
           path: |
             ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/Meet-Scribe-*-arm64.dmg
             ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/Meet-Scribe-*-arm64-mac.zip
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/Meet-Scribe-*-arm64-mac.zip.blockmap
+            ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/*-mac.yml
             ${{ env.BUILD_ROOT }}/${{ env.VERSION }}/build-manifest.json
           retention-days: 7
           compression-level: 0
@@ -200,7 +248,7 @@ jobs:
           echo "APP=$APP" >> "$GITHUB_ENV"
           echo "EXE=$APP/Contents/MacOS/$(defaults read "$APP/Contents/Info" CFBundleExecutable)" >> "$GITHUB_ENV"
           codesign -dv "$APP" 2>&1 | grep -E 'Identifier|Signature|TeamIdentifier|Format' || true
-          codesign --verify --deep --strict "$APP" && echo 'codesign: verified (ad hoc)'
+          codesign --verify --deep --strict "$APP" && echo 'codesign: verified'
           mkdir -p "$RUNNER_TEMP/out/shots"
 
       - name: Headless self-check (paths, data, Python engine, pages)

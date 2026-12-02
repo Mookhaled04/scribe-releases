@@ -1,19 +1,31 @@
-# Attach a Mac dmg from a mac-build run to an existing release, with its SHA-256.
+# Attach the Mac downloads from a mac-build run to an existing release, with their SHA-256.
 # Adds files only: never creates, moves or deletes a release or tag, and never replaces a file
-# already there. The update files (latest.yml, daybreak.yml) are left as they are.
+# already there. The Windows update files (latest.yml, daybreak.yml) are left as they are.
+#
+# An ad hoc preview: the dmg only (it does not update itself).
+# A build signed with the release certificate: the dmg, and what installed Macs update from: the
+# zip, its blockmap, daybreak-mac.yml and latest-mac.yml. Only when the build's certificate is the
+# pinned one (repository variable MAC_CERT_SHA1): an update signed with any other certificate is
+# refused by every installed copy. A throwaway-signed test build is never published.
+#
+# dry_run: every check, no upload.
 name: mac-publish
 
 on:
   workflow_dispatch:
     inputs:
       from_run:
-        description: 'mac-build run id whose dmg to attach'
+        description: 'mac-build run id whose downloads to attach'
         required: true
         type: string
       tag:
         description: 'Existing release tag, for example v0.3.0-daybreak.4'
         required: true
         type: string
+      dry_run:
+        description: 'Check everything, upload nothing'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -31,7 +43,54 @@ jobs:
           run-id: ${{ inputs.from_run }}
           github-token: ${{ github.token }}
 
-      - name: Attach the dmg
+      - name: Check the downloads
+        env:
+          TAG: ${{ inputs.tag }}
+          PIN: ${{ vars.MAC_CERT_SHA1 }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          cd dist
+          ls -la
+          VER="${TAG#v}"
+          DMG="Meet-Scribe-$VER-arm64.dmg"
+          # the dmg's version must be the release's version
+          [ -f "$DMG" ] || { echo "::error::no $DMG in run ${{ inputs.from_run }} (found: $(ls *.dmg 2>/dev/null | tr '\n' ' '))"; exit 1; }
+          POLICY="$(jq -r .signing_policy build-manifest.json)"
+          CERT="$(jq -r '.signing_certificate_sha1 // ""' build-manifest.json)"
+          [ "$(jq -r .version build-manifest.json)" = "$VER" ] || { echo "::error::build-manifest.json is not version $VER"; exit 1; }
+          echo "signing: $POLICY ${CERT:+(certificate $CERT)}"
+          FILES=("$DMG")
+          case "$POLICY" in
+            unsigned-preview) echo 'ad hoc preview: the dmg only' ;;
+            self-signed)
+              PIN="$(printf '%s' "$PIN" | tr 'A-F' 'a-f')"
+              if [ -z "$PIN" ] || [ "$CERT" != "$PIN" ]; then
+                msg="this build is signed with certificate ${CERT:-?}, not the release certificate ${PIN:-(MAC_CERT_SHA1 is not set)}: installed copies would refuse it"
+                if [ "$DRY_RUN" = true ]; then echo "::warning::$msg (dry run goes on)"; else echo "::error::$msg"; exit 1; fi
+              fi
+              ZIP="Meet-Scribe-$VER-arm64-mac.zip"
+              for f in "$ZIP" "$ZIP.blockmap" daybreak-mac.yml; do [ -f "$f" ] || { echo "::error::missing $f"; exit 1; }; done
+              # the feed must be this version, name this zip and carry its SHA-512 and size
+              SHA512="$(openssl dgst -sha512 -binary "$ZIP" | base64 -w0)"
+              grep -qx "version: $VER" daybreak-mac.yml || { echo '::error::daybreak-mac.yml is not this version'; exit 1; }
+              grep -qF "url: $ZIP" daybreak-mac.yml || { echo "::error::daybreak-mac.yml does not name $ZIP"; exit 1; }
+              grep -qF "sha512: $SHA512" daybreak-mac.yml || { echo "::error::daybreak-mac.yml carries another SHA-512 than $ZIP"; exit 1; }
+              grep -qx "    size: $(stat -c %s "$ZIP")" daybreak-mac.yml || { echo "::error::daybreak-mac.yml carries another size than $ZIP"; exit 1; }
+              grep -qF '127.0.0.1' daybreak-mac.yml && { echo '::error::daybreak-mac.yml points at a test feed'; exit 1; }
+              # electron-updater reads <channel>-mac.yml on a pre-release; latest-mac.yml for anything else
+              cp daybreak-mac.yml latest-mac.yml
+              cat daybreak-mac.yml
+              FILES+=("$ZIP" "$ZIP.blockmap" daybreak-mac.yml latest-mac.yml)
+              ;;
+            *) echo "::error::unknown signing policy: $POLICY"; exit 1 ;;
+          esac
+          for f in "${FILES[@]}"; do sha256sum "$f" > "$f.sha256"; done
+          printf '%s\n' "${FILES[@]}" > ../files.txt
+          echo "POLICY=$POLICY" >> "$GITHUB_ENV"
+
+      - name: Attach
+        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
@@ -39,15 +98,19 @@ jobs:
           set -euo pipefail
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null
           cd dist
-          DMG="$(ls Meet-Scribe-*-arm64.dmg | head -1)"
-          # the dmg's version must be the release's version
-          VER="${TAG#v}"
-          case "$DMG" in "Meet-Scribe-$VER-arm64.dmg") ;; *) echo "::error::$DMG is not version $VER"; exit 1 ;; esac
-          sha256sum "$DMG" > "$DMG.sha256"
-          cat "$DMG.sha256"
+          mapfile -t FILES < ../files.txt
+          UP=()
+          for f in "${FILES[@]}"; do UP+=("$f" "$f.sha256"); done
           have="$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')"
-          for f in "$DMG" "$DMG.sha256"; do
+          for f in "${UP[@]}"; do
             if printf '%s\n' "$have" | grep -qxF "$f"; then echo "::error::$f is already on $TAG"; exit 1; fi
           done
-          gh release upload "$TAG" "$DMG" "$DMG.sha256" -R "$GITHUB_REPOSITORY"
-          echo "attached $DMG to $TAG"
+          # the feed goes last: an installed Mac must never see a feed whose zip is not there yet
+          for f in "${UP[@]}"; do case "$f" in *-mac.yml) ;; *) gh release upload "$TAG" "$f" -R "$GITHUB_REPOSITORY" ;; esac; done
+          for f in "${UP[@]}"; do case "$f" in *-mac.yml) gh release upload "$TAG" "$f" -R "$GITHUB_REPOSITORY" ;; esac; done
+          echo "attached to $TAG: ${UP[*]}"
+          [ "$POLICY" = self-signed ] && echo 'installed Macs signed with the release certificate now update to this version' || true
+
+      - name: Dry run
+        if: ${{ inputs.dry_run }}
+        run: 'echo "dry run: would attach $(tr "\n" " " < files.txt) (+ .sha256 each) to ${{ inputs.tag }}"'
