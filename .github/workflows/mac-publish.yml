@@ -4,7 +4,7 @@
 #
 # An ad hoc preview: the dmg only (it does not update itself).
 # A build signed with the release certificate: the dmg, and what installed Macs update from: the
-# zip, its blockmap, daybreak-mac.yml and latest-mac.yml. Only when the build's certificate is the
+# zip, its blockmap, latest-mac.yml and its pre-release copy (daybreak-mac.yml). Only when the build's certificate is the
 # pinned one (repository variable MAC_CERT_SHA1): an update signed with any other certificate is
 # refused by every installed copy. A throwaway-signed test build is never published.
 #
@@ -70,18 +70,24 @@ jobs:
                 if [ "$DRY_RUN" = true ]; then echo "::warning::$msg (dry run goes on)"; else echo "::error::$msg"; exit 1; fi
               fi
               ZIP="Meet-Scribe-$VER-arm64-mac.zip"
-              for f in "$ZIP" "$ZIP.blockmap" daybreak-mac.yml; do [ -f "$f" ] || { echo "::error::missing $f"; exit 1; }; done
+              for f in "$ZIP" "$ZIP.blockmap"; do [ -f "$f" ] || { echo "::error::missing $f"; exit 1; }; done
+              # the GitHub feed build writes latest-mac.yml; installed copies of a pre-release read
+              # <channel>-mac.yml (daybreak-mac.yml for 0.3.0-daybreak.N), so both go up, the same file
+              CHANNEL="$(printf '%s' "$VER" | sed -n 's/^[0-9.]*-\([A-Za-z]\{1,\}\).*/\1/p')"
+              [ -n "$CHANNEL" ] || CHANNEL=latest
+              FEED="$CHANNEL-mac.yml"
+              [ -f "$FEED" ] || cp latest-mac.yml "$FEED" 2> /dev/null || { echo '::error::the build has no latest-mac.yml'; exit 1; }
               # the feed must be this version, name this zip and carry its SHA-512 and size
               SHA512="$(openssl dgst -sha512 -binary "$ZIP" | base64 -w0)"
-              grep -qx "version: $VER" daybreak-mac.yml || { echo '::error::daybreak-mac.yml is not this version'; exit 1; }
-              grep -qF "url: $ZIP" daybreak-mac.yml || { echo "::error::daybreak-mac.yml does not name $ZIP"; exit 1; }
-              grep -qF "sha512: $SHA512" daybreak-mac.yml || { echo "::error::daybreak-mac.yml carries another SHA-512 than $ZIP"; exit 1; }
-              grep -qx "    size: $(stat -c %s "$ZIP")" daybreak-mac.yml || { echo "::error::daybreak-mac.yml carries another size than $ZIP"; exit 1; }
-              grep -qF '127.0.0.1' daybreak-mac.yml && { echo '::error::daybreak-mac.yml points at a test feed'; exit 1; }
-              # electron-updater reads <channel>-mac.yml on a pre-release; latest-mac.yml for anything else
-              cp daybreak-mac.yml latest-mac.yml
-              cat daybreak-mac.yml
-              FILES+=("$ZIP" "$ZIP.blockmap" daybreak-mac.yml latest-mac.yml)
+              grep -qx "version: $VER" "$FEED" || { echo "::error::$FEED is not this version"; exit 1; }
+              grep -qF "url: $ZIP" "$FEED" || { echo "::error::$FEED does not name $ZIP"; exit 1; }
+              grep -qF "sha512: $SHA512" "$FEED" || { echo "::error::$FEED carries another SHA-512 than $ZIP"; exit 1; }
+              grep -qx "    size: $(stat -c %s "$ZIP")" "$FEED" || { echo "::error::$FEED carries another size than $ZIP"; exit 1; }
+              if grep -qF '127.0.0.1' "$FEED"; then echo "::error::$FEED points at a test feed"; exit 1; fi
+              [ "$FEED" = latest-mac.yml ] || cp "$FEED" latest-mac.yml
+              cat "$FEED"
+              FILES+=("$ZIP" "$ZIP.blockmap" latest-mac.yml)
+              [ "$FEED" = latest-mac.yml ] || FILES+=("$FEED")
               ;;
             *) echo "::error::unknown signing policy: $POLICY"; exit 1 ;;
           esac
