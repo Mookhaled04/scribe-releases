@@ -23,10 +23,24 @@ case "$MODE" in
     [ -n "${MAC_CERT_PASSWORD:-}" ] || { echo '::error::MAC_CERT_PASSWORD is not set'; exit 1; }
     PIN="$(printf '%s' "${MAC_CERT_SHA1:-}" | tr 'A-F' 'a-f' | tr -d ' :')"
     [[ "$PIN" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::the repository variable MAC_CERT_SHA1 (40 hex) is not set: the release certificate must be pinned'; exit 1; }
+    # a secret pasted or piped on Windows can carry a byte order mark or line breaks: drop them.
+    # python decodes the one long base64 line that macOS base64 -D refuses. On failure it says
+    # only the length and what kind of characters are wrong, never the value.
+    python3 - "$D/cert.p12" <<'PY' || exit 1
+import base64, binascii, os, sys
+raw = os.environ['MAC_CERT_P12'].lstrip('﻿')
+clean = ''.join(raw.split())
+try:
+    data = base64.b64decode(clean, validate=True)
+except (binascii.Error, ValueError):
+    bad = sorted({hex(ord(c)) for c in clean if not (c.isalnum() and c.isascii()) and c not in '+/='})
+    print(f'::error::MAC_CERT_P12 is not base64 ({len(clean)} characters, unexpected: {bad[:5]})')
+    sys.exit(1)
+open(sys.argv[1], 'wb').write(data)
+PY
+    MAC_CERT_PASSWORD="$(python3 -c 'import os; print(os.environ["MAC_CERT_PASSWORD"].lstrip("﻿").strip(), end="")')"
+    export MAC_CERT_PASSWORD
     PASS="$MAC_CERT_PASSWORD"
-    # one long line: macOS base64 -D refuses it; openssl -A reads it whole
-    printf '%s' "$MAC_CERT_P12" | tr -d '[:space:]' | "$SSL" base64 -d -A > "$D/cert.p12"
-    [ -s "$D/cert.p12" ] || { echo '::error::MAC_CERT_P12 is not base64'; exit 1; }
     "$SSL" pkcs12 -in "$D/cert.p12" -passin env:MAC_CERT_PASSWORD -nokeys -clcerts 2> /dev/null \
       | "$SSL" x509 -out "$D/cert.pem" 2> /dev/null || { echo '::error::MAC_CERT_P12 does not open with MAC_CERT_PASSWORD'; exit 1; }
     ;;
