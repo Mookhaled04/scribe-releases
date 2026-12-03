@@ -134,15 +134,23 @@ jobs:
         working-directory: hud-electron
         run: |
           set -u
-          # Try Apple native high-FPS video capture first (`screencapture -v`)
+          # Launch Electron first and wait until both stage + HUD have painted before starting capture
           ./node_modules/.bin/electron --version >/dev/null 2>&1 || true
-          /usr/sbin/screencapture -v -C -V 38 "$OUT/raw.mov" > "$OUT/rec.log" 2>&1 &
+          rm -f "$OUT/ready"
+          DEMO_READY_FILE="$OUT/ready" DEMO_SHOTS_DIR="$OUT/shots" ./node_modules/.bin/electron scripts/mac-island-demo.js > "$OUT/demo.log" 2>&1 &
+          DEMO_PID=$!
+          for i in $(seq 1 150); do
+            [ -f "$OUT/ready" ] && break
+            kill -0 "$DEMO_PID" 2>/dev/null || break
+            sleep 0.1
+          done
+          /usr/sbin/screencapture -v -C -V 36 "$OUT/raw.mov" > "$OUT/rec.log" 2>&1 &
           REC_PID=$!
-          sleep 1.2
-          DEMO_SHOTS_DIR="$OUT/shots" ./node_modules/.bin/electron scripts/mac-island-demo.js 2>&1 | tee "$OUT/demo.log"
-          sleep 0.6
+          wait "$DEMO_PID" || true
+          sleep 0.4
           kill -INT "$REC_PID" 2>/dev/null || true
           wait "$REC_PID" 2>/dev/null || true
+          cat "$OUT/demo.log"
           ls -lh "$OUT/raw.mov" 2>/dev/null || true
 
           MOV_OK=0
@@ -187,6 +195,17 @@ jobs:
               "$OUT/island-demo.mp4"
           fi
 
+          # Extract exact PNG keyframes from the finished 30fps MP4 (zero stalls during recording)
+          if [ -s "$OUT/island-demo.mp4" ] && [ -s "$OUT/shots/shots.json" ]; then
+            python3 - "$OUT/island-demo.mp4" "$OUT/shots/shots.json" "$OUT/shots" <<'PY'
+import json, os, subprocess, sys
+mp4, meta, outdir = sys.argv[1:4]
+for item in json.load(open(meta)):
+    t = max(0.05, float(item['t']))
+    out = os.path.join(outdir, f"{item['name']}.png")
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-ss', f'{t:.2f}', '-i', mp4, '-frames:v', '1', out], check=False)
+PY
+          fi
           rm -f "$OUT/raw.mov"
           ls -lh "$OUT/island-demo.mp4" "$OUT/shots/"
           ffprobe -v error -show_entries stream=width,height,r_frame_rate,duration -of default=noprint_wrappers=1 "$OUT/island-demo.mp4" | tee "$OUT/video-info.txt"
