@@ -198,13 +198,13 @@ jobs:
           # Extract exact PNG keyframes from the finished 30fps MP4 (zero stalls during recording)
           if [ -s "$OUT/island-demo.mp4" ] && [ -s "$OUT/shots/shots.json" ]; then
             python3 - "$OUT/island-demo.mp4" "$OUT/shots/shots.json" "$OUT/shots" <<'PY'
-import json, os, subprocess, sys
-mp4, meta, outdir = sys.argv[1:4]
-for item in json.load(open(meta)):
-    t = max(0.05, float(item['t']))
-    out = os.path.join(outdir, f"{item['name']}.png")
-    subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-ss', f'{t:.2f}', '-i', mp4, '-frames:v', '1', out], check=False)
-PY
+          import json, os, subprocess, sys
+          mp4, meta, outdir = sys.argv[1:4]
+          for item in json.load(open(meta)):
+              t = max(0.05, float(item['t']))
+              out = os.path.join(outdir, f"{item['name']}.png")
+              subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-ss', f'{t:.2f}', '-i', mp4, '-frames:v', '1', out], check=False)
+          PY
           fi
           rm -f "$OUT/raw.mov"
           ls -lh "$OUT/island-demo.mp4" "$OUT/shots/"
