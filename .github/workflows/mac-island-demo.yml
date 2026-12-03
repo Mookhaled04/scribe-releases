@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 25
     env:
       SOURCE_REPO: Mookhaled04/meet-scribe
-      OUT: ${{ runner.temp }}/island-demo-out
+      OUT: ${{ github.workspace }}/island-demo-out
     steps:
       - name: Checkout source ref
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -187,6 +187,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: mac-island-demo-${{ github.run_id }}
-          path: ${{ runner.temp }}/island-demo-out
+          path: ${{ github.workspace }}/island-demo-out
           retention-days: 7
           if-no-files-found: warn
