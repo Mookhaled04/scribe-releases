@@ -1,0 +1,149 @@
+# Runs Meet Scribe's Linux Island Liquid Glass demo & Linux meeting-detection smoke tests
+# inside a real Fedora 41 container with Xvfb + Openbox + Picom (behind-window blur),
+# and records a 30fps 1440x1080 MP4 video + PNG keyframes of all 8 Island animations.
+name: Fedora Linux Island Demo
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or commit of Mookhaled04/meet-scribe'
+        required: true
+        default: ci/mac-liquid-glass-demo
+
+permissions:
+  contents: read
+
+jobs:
+  fedora-demo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_REPO: Mookhaled04/meet-scribe
+      OUT: ${{ github.workspace }}/fedora-demo-out
+    steps:
+      - name: Checkout source ref
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+
+      - name: Install Electron dependencies on host
+        working-directory: hud-electron
+        run: |
+          mkdir -p "$OUT/shots"
+          npm ci --no-audit --no-fund
+          node --test test/island_backdrop.test.js test/island_motion.test.js test/island_live.test.js test/renderer_syntax.test.js | tee "$OUT/node-tests.log"
+
+      - name: Run Fedora 41 composited desktop demo & capture raw video
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          cat > "$OUT/run-in-fedora.sh" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cat /etc/fedora-release | tee /out/env.txt
+          dnf -y -q install --setopt=install_weak_deps=False             nodejs python3 python3-numpy             xorg-x11-server-Xvfb openbox picom xprop xdpyinfo             gtk3 nss alsa-lib libXScrnSaver libgbm mesa-libEGL mesa-libGL mesa-dri-drivers             at-spi2-core dbus-daemon dbus-x11 cantarell-fonts google-noto-sans-fonts             ffmpeg-free
+
+          # Smoke-test Linux meeting detection inside real Fedora 41
+          cd /work
+          python3 -m unittest tests.test_meeting_detect tests.test_meeting_detect_linux -v | tee /out/py-tests.log
+          python3 - <<'PY' | tee /out/fedora-probe.log
+          from scribe_core.meeting_detect import linux
+          procs = linux.running_processes_proc()
+          print('proc_count:', len(procs))
+          assert len(procs) >= 1
+          PY
+
+          # Start Xvfb with Composite/Render + Openbox + Picom (real behind-window blur!)
+          export DISPLAY=:99
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export XDG_RUNTIME_DIR=/tmp/xdg-runtime
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          Xvfb :99 -screen 0 1440x1080x24 -ac +extension COMPOSITE +extension DAMAGE +extension RENDER > /out/xvfb.log 2>&1 &
+          XVFB_PID=$!
+          for i in $(seq 1 50); do
+            xdpyinfo -display :99 >/dev/null 2>&1 && break
+            sleep 0.1
+          done
+
+          dbus-run-session -- bash -c '
+            set -u
+            openbox > /out/openbox.log 2>&1 &
+            sleep 0.6
+            cat > /tmp/picom.conf <<CONF
+          backend = "xrender";
+          vsync = false;
+          shadow = false;
+          blur-method = "box";
+          blur-size = 10;
+          blur-background = true;
+          blur-background-frame = false;
+          blur-background-fixed = true;
+          CONF
+            picom --config /tmp/picom.conf > /out/picom.log 2>&1 &
+            PICOM_PID=$!
+            sleep 0.8
+
+            cd /work/hud-electron
+            rm -f /out/ready
+            export DEMO_OS_LABEL="$(cat /etc/fedora-release)"
+            export SCRIBE_LINUX_OZONE=x11
+            DEMO_READY_FILE=/out/ready DEMO_SHOTS_DIR=/out/shots               ./node_modules/.bin/electron --no-sandbox --disable-dev-shm-usage scripts/linux-island-demo.js > /out/demo.log 2>&1 &
+            DEMO_PID=$!
+
+            for i in $(seq 1 200); do
+              [ -f /out/ready ] && break
+              kill -0 "$DEMO_PID" 2>/dev/null || break
+              sleep 0.1
+            done
+
+            ffmpeg -loglevel warning -y -f x11grab -framerate 30 -video_size 1440x1080 -i :99.0               -t 36 -c:v mjpeg -q:v 3 /out/raw.avi > /out/rec.log 2>&1 &
+            REC_PID=$!
+
+            wait "$DEMO_PID" || true
+            sleep 0.4
+            kill -INT "$REC_PID" 2>/dev/null || true
+            wait "$REC_PID" 2>/dev/null || true
+            kill "$PICOM_PID" 2>/dev/null || true
+            cat /out/demo.log
+          '
+          kill "$XVFB_PID" 2>/dev/null || true
+          SH
+          chmod +x "$OUT/run-in-fedora.sh"
+          docker run --rm --shm-size=2g             -v "${{ github.workspace }}:/work"             -v "$OUT:/out"             fedora:41 /out/run-in-fedora.sh
+
+      - name: Encode crisp 30fps MP4 & extract PNG keyframes
+        run: |
+          set -euo pipefail
+          ls -lh "$OUT/raw.avi"
+          ffmpeg -loglevel warning -y -i "$OUT/raw.avi"             -vf "fps=30,format=yuv420p"             -c:v libx264 -crf 18 -preset medium -movflags +faststart             "$OUT/fedora-island-demo.mp4"
+          if [ -s "$OUT/shots/shots.json" ]; then
+            python3 - "$OUT/fedora-island-demo.mp4" "$OUT/shots/shots.json" "$OUT/shots" <<'PY'
+          import json, os, subprocess, sys
+          mp4, meta, outdir = sys.argv[1:4]
+          for item in json.load(open(meta)):
+              t = max(0.05, float(item['t']))
+              out = os.path.join(outdir, f"{item['name']}.png")
+              subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-ss', f'{t:.2f}', '-i', mp4, '-frames:v', '1', out], check=False)
+          PY
+          fi
+          rm -f "$OUT/raw.avi"
+          ffprobe -v error -show_entries stream=width,height,r_frame_rate,duration -of default=noprint_wrappers=1 "$OUT/fedora-island-demo.mp4" | tee "$OUT/video-info.txt"
+          ls -lh "$OUT/fedora-island-demo.mp4" "$OUT/shots/"
+
+      - name: Upload Fedora demo video, keyframes and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fedora-island-demo-${{ github.run_id }}
+          path: ${{ github.workspace }}/fedora-demo-out
+          retention-days: 7
+          if-no-files-found: warn
