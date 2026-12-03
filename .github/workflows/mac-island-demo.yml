@@ -123,11 +123,13 @@ jobs:
           ffmpeg -version | head -n 1
 
       - name: Run choreographed Island Liquid Glass demo & film video
+        timeout-minutes: 5
         working-directory: hud-electron
         run: |
           set -u
           # Try Apple native high-FPS video capture first (`screencapture -v`)
-          /usr/sbin/screencapture -v -C -T 45 "$OUT/raw.mov" > "$OUT/rec.log" 2>&1 &
+          ./node_modules/.bin/electron --version >/dev/null 2>&1 || true
+          /usr/sbin/screencapture -v -C -V 38 "$OUT/raw.mov" > "$OUT/rec.log" 2>&1 &
           REC_PID=$!
           sleep 1.2
           DEMO_SHOTS_DIR="$OUT/shots" ./node_modules/.bin/electron scripts/mac-island-demo.js 2>&1 | tee "$OUT/demo.log"
