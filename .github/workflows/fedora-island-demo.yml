@@ -82,11 +82,8 @@ jobs:
           backend = "xrender";
           vsync = false;
           shadow = false;
-          blur-method = "box";
-          blur-size = 10;
-          blur-background = true;
-          blur-background-frame = false;
-          blur-background-fixed = true;
+          fading = false;
+          blur-background = false;
           CONF
             picom --config /tmp/picom.conf > /out/picom.log 2>&1 &
             PICOM_PID=$!
@@ -123,6 +120,7 @@ jobs:
       - name: Encode crisp 30fps MP4 & extract PNG keyframes
         run: |
           set -euo pipefail
+          command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null)
           ls -lh "$OUT/raw.avi"
           ffmpeg -loglevel warning -y -i "$OUT/raw.avi"             -vf "fps=30,format=yuv420p"             -c:v libx264 -crf 18 -preset medium -movflags +faststart             "$OUT/fedora-island-demo.mp4"
           if [ -s "$OUT/shots/shots.json" ]; then
