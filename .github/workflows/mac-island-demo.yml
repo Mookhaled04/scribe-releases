@@ -122,6 +122,13 @@ jobs:
           command -v ffmpeg >/dev/null || brew install -q ffmpeg >/dev/null
           ffmpeg -version | head -n 1
 
+      - name: Enable macOS Dark Mode on runner
+        run: |
+          defaults write -g AppleInterfaceStyle Dark
+          osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' || true
+          sleep 1
+          defaults read -g AppleInterfaceStyle || true
+
       - name: Run choreographed Island Liquid Glass demo & film video
         timeout-minutes: 5
         working-directory: hud-electron
