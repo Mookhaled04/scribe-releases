@@ -79,38 +79,20 @@ jobs:
             openbox > /out/openbox.log 2>&1 &
             sleep 0.6
             cat > /tmp/picom.conf <<CONF
-          backend = "glx";
-          vsync = false;
-          use-damage = false;
-          shadow = false;
-          fading = false;
-          blur-method = "dual_kawase";
-          blur-strength = 8;
-          blur-background = true;
-          blur-background-frame = false;
-          blur-background-fixed = true;
-          CONF
-            picom --config /tmp/picom.conf > /out/picom.log 2>&1 &
-            PICOM_PID=$!
-            sleep 1.0
-            if ! kill -0 "$PICOM_PID" 2>/dev/null; then
-              echo "GLX dual_kawase unavailable, falling back to xrender box blur" >> /out/picom.log
-              cat > /tmp/picom.conf <<CONF
           backend = "xrender";
           vsync = false;
           use-damage = false;
           shadow = false;
           fading = false;
           blur-method = "box";
-          blur-size = 12;
+          blur-size = 14;
           blur-background = true;
           blur-background-frame = false;
           blur-background-fixed = true;
           CONF
-              picom --config /tmp/picom.conf >> /out/picom.log 2>&1 &
-              PICOM_PID=$!
-              sleep 0.8
-            fi
+            picom --config /tmp/picom.conf > /out/picom.log 2>&1 &
+            PICOM_PID=$!
+            sleep 0.8
 
             cd /work/hud-electron
             rm -f /out/ready
