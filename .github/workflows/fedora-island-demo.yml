@@ -49,7 +49,7 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           cat /etc/fedora-release | tee /out/env.txt
-          dnf -y -q install --setopt=install_weak_deps=False             nodejs python3 python3-numpy             xorg-x11-server-Xvfb openbox picom xprop xdpyinfo             gtk3 nss alsa-lib libXScrnSaver libgbm mesa-libEGL mesa-libGL mesa-dri-drivers             at-spi2-core dbus-daemon dbus-x11 cantarell-fonts google-noto-sans-fonts             ffmpeg-free
+          dnf -y -q install --skip-unavailable --setopt=install_weak_deps=False             nodejs python3 python3-numpy             xorg-x11-server-Xvfb openbox picom xprop xdpyinfo             gtk3 nss alsa-lib libXScrnSaver libgbm mesa-libEGL mesa-libGL mesa-dri-drivers             at-spi2-core at-spi2-atk cups-libs libxkbcommon libX11 libXcomposite libXdamage libXext libXfixes libXrandr dbus-daemon dbus-x11 abattis-cantarell-fonts google-noto-sans-fonts dejavu-sans-fonts             ffmpeg-free
 
           # Smoke-test Linux meeting detection inside real Fedora 41
           cd /work
