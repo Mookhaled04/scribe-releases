@@ -70,6 +70,8 @@ call)
   if ! "$DESK" has 'Start meeting' 10 > /dev/null; then "$DESK" key 4 cmd,shift; sleep 3; fi
   shot 20-overlay
   press 'Start meeting' 60 start || exit 1
+  # the first recording asks once to confirm the people in the call know it is recorded
+  press 'I understand, start' 30 consent || exit 1
   sleep 10; shot 21-call-starting
   for t in 20 35 50; do sleep 15; shot "22-call-${t}s"; done
   # the recorded call ends by itself; wait for its transcript
