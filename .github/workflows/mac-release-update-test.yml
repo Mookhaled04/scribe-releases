@@ -1,0 +1,196 @@
+# Does a released Mac Scribe update itself to the next release from the real GitHub feed?
+#
+# Installs the public dmg of from_tag in /Applications, opens it, and lets it find, download and
+# install whatever the release feed offers (it should be to_tag), the way a person's Mac does:
+# no test feed, no test build. Then checks the app on disk is to_tag, starts, is still signed by the
+# same release certificate (so macOS keeps its permissions), shows no keychain prompt, and keeps the
+# microphone permission given to the old version. mac-update-test.yml is the pre-release version of
+# this with throwaway-signed builds on a local feed; this one runs after to_tag is published.
+#
+# Run: gh workflow run mac-release-update-test.yml -R Mookhaled04/scribe-releases \
+#        -f from_tag=v0.4.0-daybreak.1 -f to_tag=v0.4.1-daybreak.1
+name: Mac release update test
+
+on:
+  workflow_dispatch:
+    inputs:
+      from_tag:
+        description: 'The installed release (its public dmg)'
+        required: true
+        default: v0.4.0-daybreak.1
+      to_tag:
+        description: 'The release it should update to (published, served by the real feed)'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      OUT: ${{ github.workspace }}/out
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/mac-update
+            .github/mac-call
+
+      - name: Versions and downloads
+        run: |
+          set -euo pipefail
+          sw_vers | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$OUT/shots"
+          FROM="${{ inputs.from_tag }}"; TO="${{ inputs.to_tag }}"
+          echo "VER_A=${FROM#v}" >> "$GITHUB_ENV"; echo "VER_B=${TO#v}" >> "$GITHUB_ENV"
+          echo "DATA=$HOME/Library/Application Support/Scribe" >> "$GITHUB_ENV"
+          gh release download "$FROM" -R "$GITHUB_REPOSITORY" -p '*-arm64.dmg' -D "$RUNNER_TEMP/A"
+          gh release download "$TO" -R "$GITHUB_REPOSITORY" -p '*-arm64-mac.zip' -D "$RUNNER_TEMP/Bzip"
+          ls -la "$RUNNER_TEMP/A" "$RUNNER_TEMP/Bzip"
+
+      - name: 'Check 1: the real feed offers to_tag'
+        run: |
+          set -euo pipefail
+          # a prerelease asks for its channel's file; both must name to_tag's zip
+          for f in daybreak-mac.yml latest-mac.yml; do
+            echo "--- $f from $TO_TAG"
+            curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$TO_TAG/$f" | tee "$OUT/$f" | head -4
+            grep -q "^version: $VER_B$" "$OUT/$f"
+          done
+          echo "newest release: $(gh release list -R "$GITHUB_REPOSITORY" -L 1 --json tagName,isDraft,isPrerelease -q '.[0]')" | tee "$OUT/feed.txt"
+          gh release list -R "$GITHUB_REPOSITORY" -L 1 --json tagName -q '.[0].tagName' | grep -qx "$TO_TAG"
+        env:
+          TO_TAG: ${{ inputs.to_tag }}
+
+      - name: 'Check 2: to_tag is the same app as from_tag to macOS'
+        run: |
+          set -euo pipefail
+          hdiutil attach "$(ls "$RUNNER_TEMP/A"/*.dmg)" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mntA" > /dev/null
+          ditto "$RUNNER_TEMP/mntA/Scribe.app" /Applications/Scribe.app
+          hdiutil detach "$RUNNER_TEMP/mntA" > /dev/null
+          mkdir -p "$RUNNER_TEMP/B"; ditto -x -k "$(ls "$RUNNER_TEMP/Bzip"/*-mac.zip)" "$RUNNER_TEMP/B"
+          DR_A="$(codesign -d -r- /Applications/Scribe.app 2>&1 | sed -n 's/^designated => //p')"
+          {
+            echo "A on disk: $(defaults read /Applications/Scribe.app/Contents/Info CFBundleShortVersionString)"
+            echo "A signature: $(codesign -dv /Applications/Scribe.app 2>&1 | grep -E '^(Authority|Signature|TeamIdentifier)' | tr '\n' ' ')"
+            echo "A designated requirement: $DR_A"
+            echo "B designated requirement: $(codesign -d -r- "$RUNNER_TEMP/B/Scribe.app" 2>&1 | sed -n 's/^designated => //p')"
+            if codesign --verify --deep --strict -R="$DR_A" "$RUNNER_TEMP/B/Scribe.app" 2>&1; then echo 'B satisfies A: yes (Squirrel.Mac accepts it, permissions carry over)'; else echo 'B satisfies A: NO'; fi
+            KA="$(codesign -dvvv /Applications/Scribe.app/Contents/MacOS/scribe-keyring 2>&1 | sed -n 's/^CDHash=//p')"
+            KB="$(codesign -dvvv "$RUNNER_TEMP/B/Scribe.app/Contents/MacOS/scribe-keyring" 2>&1 | sed -n 's/^CDHash=//p')"
+            echo "key holder CDHash: A $KA, B $KB"
+            if [ -n "$KA" ] && [ "$KA" = "$KB" ]; then echo 'key holder unchanged: yes (no keychain prompt after the update)'; else echo 'key holder unchanged: NO'; fi
+          } | tee "$OUT/signature.txt"
+          echo "DR_A=$DR_A" >> "$GITHUB_ENV"
+          grep -q 'B satisfies A: yes' "$OUT/signature.txt"
+
+      - name: 'Grant A the microphone and screen recording (macOS permission database)'
+        run: bash .github/mac-update/grant_tcc.sh "$DR_A" | tee "$OUT/tcc.txt"
+
+      - name: 'Check 3: A finds, downloads and installs to_tag from GitHub'
+        timeout-minutes: 20
+        run: |
+          set +e
+          LOG="$DATA/logs/debug.log"
+          DESK="$RUNNER_TEMP/desk"; swiftc -O .github/mac-call/desk.swift -o "$DESK" && "$DESK" trusted
+          echo "A on disk: $(defaults read /Applications/Scribe.app/Contents/Info CFBundleShortVersionString)" | tee "$OUT/update.txt"
+          open /Applications/Scribe.app
+          sleep 10; screencapture -x "$OUT/shots/01-A-open.png"
+          # the updater checks 8 s after launch; the real download is about 300 MB
+          for i in $(seq 1 450); do
+            grep -q -E 'Updater: New version .* has been downloaded|update-downloaded|Updater error' "$LOG" 2>/dev/null && break
+            grep -q '"update_ready"' "$DATA/logs/events.jsonl" 2>/dev/null && break
+            sleep 2
+          done
+          grep -E 'Updater|UPDATE|ENGINE_INTEGRITY' "$LOG" | cut -c1-300 | tee -a "$OUT/update.txt"
+          grep -E 'update_' "$DATA/logs/events.jsonl" 2>/dev/null | tee -a "$OUT/update.txt"
+          screencapture -x "$OUT/shots/02-A-downloaded.png"
+          echo "A's permissions: $(grep MAC_PERMISSIONS "$LOG" | tail -1 | cut -c1-300)" | tee "$OUT/permissions-A.txt" | tee -a "$OUT/update.txt"
+          # what a person does: press Restart on the update card (Cmd+Shift+H shows the overlay)
+          if "$DESK" press 'Restart' 20 >> "$OUT/update.txt" 2>&1 || { "$DESK" key 4 cmd,shift; sleep 3; "$DESK" press 'Restart' 20 >> "$OUT/update.txt" 2>&1; }; then
+            echo 'pressed Restart' | tee -a "$OUT/update.txt"
+          else
+            echo 'no Restart button found: quitting instead (install on quit)' | tee -a "$OUT/update.txt"
+            "$DESK" tree "$OUT/ax-tree.txt" 2>/dev/null
+            screencapture -x "$OUT/shots/02b-no-restart.png"
+            osascript -e 'tell application "Scribe" to quit' 2>&1 | tee -a "$OUT/update.txt"
+          fi
+          for i in $(seq 1 60); do pgrep -f '/Applications/Scribe.app/Contents/MacOS' > /dev/null || break; sleep 1; done
+          echo "A exited: $(pgrep -f '/Applications/Scribe.app/Contents/MacOS' > /dev/null && echo no || echo yes)" | tee -a "$OUT/update.txt"
+          for i in $(seq 1 180); do
+            [ "$(defaults read /Applications/Scribe.app/Contents/Info CFBundleShortVersionString 2>/dev/null)" = "$VER_B" ] && break
+            sleep 1
+          done
+          echo "on disk after restart: $(defaults read /Applications/Scribe.app/Contents/Info CFBundleShortVersionString 2>&1)" | tee -a "$OUT/update.txt"
+          sleep 8; screencapture -x "$OUT/shots/02c-after-restart.png"
+          echo "running after restart: $(ps -axo command | grep '/Applications/Scribe.app/Contents/MacOS' | grep -v grep | head -1 | cut -c1-120)" | tee -a "$OUT/update.txt"
+          SHIP="$HOME/Library/Caches/com.meetscribe.hud.ShipIt"
+          ls -la "$SHIP" 2>/dev/null | tee -a "$OUT/update.txt"
+          cp "$SHIP"/*.log "$OUT/" 2>/dev/null
+          tail -40 "$SHIP"/ShipIt_stderr.log 2>/dev/null | tee -a "$OUT/update.txt"
+          exit 0
+
+      - name: 'Check 4: the updated app is to_tag, starts, and is still the same app to macOS'
+        timeout-minutes: 6
+        run: |
+          set +e
+          LOG="$DATA/logs/debug.log"
+          osascript -e 'tell application "Scribe" to quit' > /dev/null 2>&1
+          for i in $(seq 1 30); do pgrep -f '/Applications/Scribe.app/Contents/MacOS' > /dev/null || break; sleep 1; done
+          pkill -f '/Applications/Scribe.app/Contents' 2> /dev/null; sleep 2
+          OFF=$(stat -f %z "$LOG" 2>/dev/null || echo 0)
+          NOW="$(defaults read /Applications/Scribe.app/Contents/Info CFBundleShortVersionString)"
+          open /Applications/Scribe.app
+          for i in $(seq 1 90); do tail -c +$((OFF + 1)) "$LOG" 2>/dev/null | grep -q ENGINE_INTEGRITY && break; sleep 1; done
+          sleep 3; screencapture -x "$OUT/shots/03-B-open.png"
+          AGENT="$(pgrep -x SecurityAgent > /dev/null && echo 'yes: a keychain or password dialog is up' || echo no)"
+          {
+            echo "password dialog after the update: $AGENT"
+            echo "sign-in key: $(tail -c +$((OFF + 1)) "$LOG" | grep -E 'SECRET_BOX' | tail -3 | cut -c1-200 | paste -sd' ' -)"
+            echo "installed version: $NOW (expected $VER_B)"
+            echo "running: $(pgrep -f '/Applications/Scribe.app/Contents/MacOS' > /dev/null && echo yes || echo no)"
+            echo "integrity: $(tail -c +$((OFF + 1)) "$LOG" | grep ENGINE_INTEGRITY | tail -2 | cut -c1-300)"
+            codesign --verify --deep --strict /Applications/Scribe.app 2>&1 && echo 'signature intact: yes' || echo 'signature intact: NO'
+            codesign --verify -R="$DR_A" /Applications/Scribe.app 2>&1 && echo "satisfies A's requirement (permissions kept): yes" || echo "satisfies A's requirement: NO"
+            cat "$OUT/permissions-A.txt" 2> /dev/null
+            echo "B's permissions: $(tail -c +$((OFF + 1)) "$LOG" | grep MAC_PERMISSIONS | tail -1 | cut -c1-300)"
+          } | tee "$OUT/result.txt"
+          if grep -q "A's permissions:.*\"microphone\":\"granted\"" "$OUT/result.txt"; then
+            grep -q "B's permissions:.*\"microphone\":\"granted\"" "$OUT/result.txt" && echo 'microphone kept across the update: yes' | tee -a "$OUT/result.txt" \
+              || { echo 'microphone kept across the update: NO' | tee -a "$OUT/result.txt"; exit 1; }
+          else
+            echo "microphone: the grant never reached A, so the carry-over was not tested (see tcc.txt)" | tee -a "$OUT/result.txt"
+          fi
+          pkill -f '/Applications/Scribe.app/Contents' 2> /dev/null
+          grep -q "installed version: $VER_B " "$OUT/result.txt" && grep -q 'running: yes' "$OUT/result.txt" && grep -q 'verified' "$OUT/result.txt" \
+            && grep -q 'password dialog after the update: no' "$OUT/result.txt" && grep -q 'SECRET_BOX helper key' "$OUT/result.txt"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### ${{ matrix.os }}: ${{ inputs.from_tag }} -> ${{ inputs.to_tag }}"
+            echo '```'
+            cat "$OUT/feed.txt" "$OUT/signature.txt" "$OUT/tcc.txt" "$OUT/result.txt" 2>/dev/null
+            echo '--- update log'
+            grep -v '^ *|' "$OUT/update.txt" 2>/dev/null | tail -30
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$OUT/app-logs"; cp "$DATA"/logs/*.log "$DATA"/logs/*.jsonl "$OUT/app-logs/" 2>/dev/null || true
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mac-release-update-${{ matrix.os }}-${{ github.run_id }}
+          path: ${{ github.workspace }}/out
+          retention-days: 7
+          if-no-files-found: warn
