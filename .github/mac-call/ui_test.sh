@@ -44,7 +44,8 @@ onboarding)
   # the practice call is optional in the app; here it shows the overlay at work
   press 'Try a practice call' 30 practice || exit 1
   sleep 3; shot 05-practice
-  press 'Play the sample call' 30 play || exit 1
+  # Try a practice call starts playing it; Play the sample call shows only on a replay
+  optional 'Play the sample call' 5
   sleep 15; shot 06-practice-playing
   # your line: "I'm ready" listens; with no microphone it hears nothing and offers "Skip my turn"
   press 'I’m ready|I'"'"'m ready' 180 your-turn || exit 1
