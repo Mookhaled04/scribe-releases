@@ -1,6 +1,6 @@
 #!/bin/bash
 # The two Mac UI tests, run on the installed app through its real windows:
-#   onboarding  sign in, then First Light from Get ready to Ready, speech files downloaded by its own button
+#   onboarding  sign in, then First Light: setup, the practice call and its notes, speech files downloaded
 #   call        Start meeting in the overlay with a recorded two-person call, then the transcript
 # Each step keeps a screenshot and the Accessibility tree (every labelled element on screen).
 # Usage: ui_test.sh onboarding|call      (env: APP OUT DESK)
@@ -32,36 +32,33 @@ onboarding)
   press 'Sign in' 10 sign-in || exit 1
   # the test sign-in answers in the browser; close it so Scribe is in front again
   sleep 8; osascript -e 'quit app "Safari"' 2>/dev/null; sleep 2; open "$APP"
-  waitfor 'Set up Scribe|Get ready|Download speech files*' 90 first-light || exit 1
+  # First Light since 0.4.0: one setup step (speech files and mic), then Ready
+  waitfor 'Download and continue*' 120 first-light || exit 1
   shot 02-first-light
-  optional 'Set up Scribe' 5
-  sleep 3; shot 03-get-ready
-  press 'Download speech files*' 180 download || exit 1
-  sleep 20; shot 04-downloading
-  # the step moves on by itself when the files are in
-  waitfor 'Say hello.' 1200 download-done || exit 1
-  shot 05-say-hello
-  # no microphone on the runner: run the sound check (it reports no speech or no device),
-  # which turns on the step's own way past it
-  press 'Listen' 30 listen || exit 1
-  sleep 6; shot 05b-sound-check
-  press 'Continue without a check|Continue' 30 say-hello || exit 1
-  waitfor 'Play the sample call|Your practice call.' 120 practice || exit 1
-  sleep 2; shot 06-practice-call
-  optional 'Play the sample call' 10
-  sleep 15; shot 07-practice-playing
+  # no microphone on the runner: the check reports what it found, and the step goes on without it
+  optional 'Listen' 10
+  sleep 6; shot 03-mic-check
+  press 'Download and continue*' 30 download || exit 1
+  waitfor 'You’re ready.|You'"'"'re ready.' 60 ready || exit 1
+  sleep 3; shot 04-ready
+  # the practice call is optional in the app; here it shows the overlay at work
+  press 'Try a practice call' 30 practice || exit 1
+  sleep 3; shot 05-practice
+  press 'Play the sample call' 30 play || exit 1
+  sleep 15; shot 06-practice-playing
   # your line: "I'm ready" listens; with no microphone it hears nothing and offers "Skip my turn"
   press 'I’m ready|I'"'"'m ready' 180 your-turn || exit 1
-  sleep 3; shot 08-practice-your-turn
+  sleep 3; shot 07-practice-your-turn
   press 'Skip my turn' 60 skip-turn || exit 1
-  sleep 4; shot 08b-turn-skipped
+  sleep 4; shot 08-turn-skipped
   press 'Ask*' 120 ask || exit 1
   sleep 12; shot 09-practice-answer
-  press 'Continue' 120 practice-continue || exit 1
+  press 'End the call' 120 end-practice || exit 1
   waitfor 'Your notes are ready.' 90 notes || exit 1
   sleep 4; shot 10-notes
   press 'Continue' 60 notes-continue || exit 1
-  waitfor 'You’re ready.|You'"'"'re ready.' 60 ready || exit 1
+  # the speech files download in the background; "Start your first call" shows once they are in
+  waitfor 'Start your first call' 1500 download-done || exit 1
   sleep 3; shot 11-ready
   press 'Open Space' 30 open-space || exit 1
   sleep 8; shot 12-space
