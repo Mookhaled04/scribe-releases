@@ -5,7 +5,13 @@
 # no test feed, no test build. Then checks the app on disk is to_tag, starts, is still signed by the
 # same release certificate (so macOS keeps its permissions), shows no keychain prompt, and keeps the
 # microphone permission given to the old version. mac-update-test.yml is the pre-release version of
-# this with throwaway-signed builds on a local feed; this one runs after to_tag is published.
+# this with throwaway-signed builds on a local feed; this one uses the real signed releases.
+#
+# feed=github (after to_tag is published): A asks GitHub, exactly as a person's Mac does.
+# feed=draft (before publishing): to_tag's signed Mac files come from its draft release and are
+# served on 127.0.0.1:8471, and the installed A's Contents/Resources/app-update.yml is pointed at
+# them. Only that file of A changes; the updater, the signature check (B must satisfy A's
+# designated requirement, which A's signature still carries), the swap and the relaunch are real.
 #
 # Run: gh workflow run mac-release-update-test.yml -R Mookhaled04/scribe-releases \
 #        -f from_tag=v0.4.0-daybreak.1 -f to_tag=v0.4.1-daybreak.1
@@ -19,11 +25,17 @@ on:
         required: true
         default: v0.4.0-daybreak.1
       to_tag:
-        description: 'The release it should update to (published, served by the real feed)'
+        description: 'The release it should update to'
         required: true
+      feed:
+        description: 'github: the real feed (to_tag published); draft: to_tag still a draft, served locally'
+        type: choice
+        options: [github, draft]
+        default: github
 
 permissions:
-  contents: read
+  # write only because draft releases are listed to tokens with push access; nothing is written
+  contents: write
 
 jobs:
   update:
@@ -54,9 +66,18 @@ jobs:
           echo "DATA=$HOME/Library/Application Support/Scribe" >> "$GITHUB_ENV"
           gh release download "$FROM" -R "$GITHUB_REPOSITORY" -p '*-arm64.dmg' -D "$RUNNER_TEMP/A"
           gh release download "$TO" -R "$GITHUB_REPOSITORY" -p '*-arm64-mac.zip' -D "$RUNNER_TEMP/Bzip"
+          if [ "${{ inputs.feed }}" = draft ]; then
+            # the feed a person's Mac would read: to_tag's zip, blockmap and channel files, plus
+            # from_tag's blockmap (electron-updater diffs against it before a full download)
+            mkdir -p "$RUNNER_TEMP/feed"
+            gh release download "$TO" -R "$GITHUB_REPOSITORY" -p '*-mac.zip' -p '*-mac.zip.blockmap' -p '*-mac.yml' -D "$RUNNER_TEMP/feed"
+            gh release download "$FROM" -R "$GITHUB_REPOSITORY" -p '*-mac.zip.blockmap' -D "$RUNNER_TEMP/feed"
+            ls -la "$RUNNER_TEMP/feed"
+          fi
           ls -la "$RUNNER_TEMP/A" "$RUNNER_TEMP/Bzip"
 
       - name: 'Check 1: the real feed offers to_tag'
+        if: inputs.feed == 'github'
         run: |
           set -euo pipefail
           # a prerelease asks for its channel's file; both must name to_tag's zip
@@ -91,6 +112,21 @@ jobs:
           } | tee "$OUT/signature.txt"
           echo "DR_A=$DR_A" >> "$GITHUB_ENV"
           grep -q 'B satisfies A: yes' "$OUT/signature.txt"
+
+      - name: 'Draft feed: serve to_tag and point the installed A at it'
+        if: inputs.feed == 'draft'
+        run: |
+          set -euo pipefail
+          for f in daybreak-mac.yml latest-mac.yml; do grep -q "^version: $VER_B$" "$RUNNER_TEMP/feed/$f"; done
+          cd "$RUNNER_TEMP/feed" && nohup python3 -m http.server 8471 --bind 127.0.0.1 > "$OUT/feed-server.log" 2>&1 &
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8471/daybreak-mac.yml > /dev/null 2>&1 && break; sleep 0.5; done
+          curl -fsS http://127.0.0.1:8471/daybreak-mac.yml | head -3 | tee "$OUT/feed.txt"
+          Y=/Applications/Scribe.app/Contents/Resources/app-update.yml
+          { echo "--- A's app-update.yml before"; cat "$Y"; } | tee -a "$OUT/feed.txt"
+          # only the feed lines change: provider and where it points
+          sed -i '' -E '/^(provider|owner|repo|releaseType|vPrefixedTagName|private|host|protocol|url):/d' "$Y"
+          { printf 'provider: generic\nurl: http://127.0.0.1:8471/\n'; cat "$Y"; } > "$Y.new" && mv "$Y.new" "$Y"
+          { echo "--- after"; cat "$Y"; } | tee -a "$OUT/feed.txt"
 
       - name: 'Grant A the microphone and screen recording (macOS permission database)'
         run: bash .github/mac-update/grant_tcc.sh "$DR_A" | tee "$OUT/tcc.txt"
