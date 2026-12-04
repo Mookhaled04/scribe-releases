@@ -419,8 +419,11 @@ jobs:
 
       - name: Open Scribe
         run: |
-          # the test cloud and the recorded call; everything else is the installed app as shipped
-          SCRIBE_CLOUD_URL="http://127.0.0.1:$SHIM_PORT" SCRIBE_REPLAY_DIR="$CALL_DIR" nohup "$EXE" > "$OUT/app.stdout.txt" 2>&1 &
+          # the test cloud and the recorded call; everything else is the installed app as shipped.
+          # --force-renderer-accessibility builds every page's accessibility tree from launch: asking
+          # later (desk's AXManualAccessibility) left the window an empty group, so the UI tests never
+          # found a button (every run since 2026-11-28)
+          SCRIBE_CLOUD_URL="http://127.0.0.1:$SHIM_PORT" SCRIBE_REPLAY_DIR="$CALL_DIR" nohup "$EXE" --force-renderer-accessibility > "$OUT/app.stdout.txt" 2>&1 &
           sleep 5; echo started
 
       - name: 'Test 1: sign in and onboarding (First Light)'
