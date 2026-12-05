@@ -1,0 +1,134 @@
+# Test only (branch exp/upgrade-check, never main): install Scribe 0.3.0-daybreak.4, upgrade it to
+# 0.4.2-daybreak.2 with each system's own tool, and check the bundled Python still loads the
+# speech engine. A Fedora user's 0.4.2 could not load it after an rpm upgrade (report #133):
+# the upgrade left 0.3.0's emptied package folders behind.
+name: Upgrade check (0.3.0 to 0.4.2)
+
+on:
+  push:
+    branches: [exp/upgrade-check]
+
+permissions:
+  contents: read
+
+env:
+  OLD: 0.3.0-daybreak.4
+  NEW: 0.4.2-daybreak.2
+  BASE: https://github.com/Mookhaled04/scribe-releases/releases/download
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: rpm
+            image: fedora:42
+            old: meet-scribe-0.3.0-daybreak.4.x86_64.rpm
+            new: meet-scribe-0.4.2-daybreak.2.x86_64.rpm
+          - kind: deb
+            image: ubuntu:24.04
+            old: meet-scribe-0.3.0-daybreak.4-amd64.deb
+            new: meet-scribe-0.4.2-daybreak.2-amd64.deb
+          - kind: pacman
+            image: archlinux:latest
+            old: meet-scribe-0.3.0-daybreak.4-x86_64.pkg.tar.zst
+            new: meet-scribe-0.4.2-daybreak.2-x86_64.pkg.tar.zst
+    name: ${{ matrix.kind }}
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 40
+    steps:
+      - name: Tools
+        run: |
+          case "${{ matrix.kind }}" in
+            rpm) dnf -y -q install curl findutils ;;
+            deb) apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates >/dev/null ;;
+            pacman) pacman -Syu --noconfirm --needed curl findutils >/dev/null ;;
+          esac
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Download both packages
+        run: |
+          curl -fsSL --retry 3 -o "/tmp/${{ matrix.old }}" "$BASE/v$OLD/${{ matrix.old }}"
+          curl -fsSL --retry 3 -o "/tmp/${{ matrix.new }}" "$BASE/v$NEW/${{ matrix.new }}"
+      - name: Install 0.3.0
+        run: |
+          case "${{ matrix.kind }}" in
+            rpm) dnf -y -q install "/tmp/${{ matrix.old }}" ;;
+            deb) DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "/tmp/${{ matrix.old }}" >/dev/null ;;
+            pacman) pacman -U --noconfirm "/tmp/${{ matrix.old }}" >/dev/null ;;
+          esac
+          ls -d /opt/*/resources/python/bin/python3
+      - name: 0.3.0 loads the engine
+        run: cd / && /opt/*/resources/python/bin/python3 -I "$GITHUB_WORKSPACE/upgrade/check.py" "${{ matrix.kind }} 0.3.0"
+      - name: Upgrade to 0.4.2 (the system's own tool)
+        run: |
+          case "${{ matrix.kind }}" in
+            rpm) dnf -y -q install "/tmp/${{ matrix.new }}" ;;
+            deb) DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "/tmp/${{ matrix.new }}" >/dev/null ;;
+            pacman) pacman -U --noconfirm "/tmp/${{ matrix.new }}" >/dev/null ;;
+          esac
+      - name: 0.4.2 after the upgrade loads the engine
+        run: cd / && /opt/*/resources/python/bin/python3 -I "$GITHUB_WORKSPACE/upgrade/check.py" "${{ matrix.kind }} upgraded to 0.4.2"
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Download both installers
+        run: |
+          Invoke-WebRequest "$env:BASE/v$env:OLD/Meet-Scribe-Setup-$env:OLD.exe" -OutFile "$env:RUNNER_TEMP\old.exe"
+          Invoke-WebRequest "$env:BASE/v$env:NEW/Meet-Scribe-Setup-$env:NEW.exe" -OutFile "$env:RUNNER_TEMP\new.exe"
+      - name: Install 0.3.0
+        run: Start-Process "$env:RUNNER_TEMP\old.exe" -ArgumentList '/S' -Wait
+      - name: 0.3.0 loads the engine
+        run: |
+          $py = Get-ChildItem "$env:LOCALAPPDATA\Programs", "$env:ProgramFiles" -Recurse -Filter python.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\resources\\python\\python\.exe$' } | Select-Object -First 1
+          if (-not $py) { throw 'bundled python.exe not found' }
+          "PY=$($py.FullName)" | Out-File -Append $env:GITHUB_ENV
+          Push-Location $env:SystemDrive\; & $py.FullName -I "$env:GITHUB_WORKSPACE\upgrade\check.py" 'windows 0.3.0'; $code = $LASTEXITCODE; Pop-Location; exit $code
+      - name: Upgrade to 0.4.2 (the installer, as the updater runs it)
+        run: |
+          Get-Process | Where-Object { $_.Path -like '*Scribe*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Process "$env:RUNNER_TEMP\new.exe" -ArgumentList '/S', '--updated' -Wait
+      - name: 0.4.2 after the upgrade loads the engine
+        run: |
+          Push-Location $env:SystemDrive\; & $env:PY -I "$env:GITHUB_WORKSPACE\upgrade\check.py" 'windows upgraded to 0.4.2'; $code = $LASTEXITCODE; Pop-Location; exit $code
+
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Download both disk images
+        run: |
+          curl -fsSL --retry 3 -o /tmp/old.dmg "$BASE/v$OLD/Meet-Scribe-$OLD-arm64.dmg"
+          curl -fsSL --retry 3 -o /tmp/new.dmg "$BASE/v$NEW/Meet-Scribe-$NEW-arm64.dmg"
+      - name: Install 0.3.0 into /Applications
+        run: |
+          set -euo pipefail
+          mnt=$(hdiutil attach -nobrowse -readonly /tmp/old.dmg | awk -F'\t' '/\/Volumes\//{print $NF}')
+          app=$(ls -d "$mnt"/*.app | head -1); echo "APP=/Applications/$(basename "$app")" >> "$GITHUB_ENV"
+          ditto "$app" "/Applications/$(basename "$app")"; hdiutil detach "$mnt" -quiet
+      - name: 0.3.0 loads the engine
+        run: cd / && "$APP/Contents/Resources/python/bin/python3" -I "$GITHUB_WORKSPACE/upgrade/check.py" 'mac 0.3.0'
+      - name: Upgrade to 0.4.2 (the bundle is replaced whole, as the updater and Finder do)
+        run: |
+          set -euo pipefail
+          mnt=$(hdiutil attach -nobrowse -readonly /tmp/new.dmg | awk -F'\t' '/\/Volumes\//{print $NF}')
+          app=$(ls -d "$mnt"/*.app | head -1)
+          rm -rf "$APP"; ditto "$app" "/Applications/$(basename "$app")"; hdiutil detach "$mnt" -quiet
+          echo "APP=/Applications/$(basename "$app")" >> "$GITHUB_ENV"
+      - name: 0.4.2 after the upgrade loads the engine
+        run: cd / && "$APP/Contents/Resources/python/bin/python3" -I "$GITHUB_WORKSPACE/upgrade/check.py" 'mac upgraded to 0.4.2'
