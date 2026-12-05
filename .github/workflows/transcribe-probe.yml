@@ -5,7 +5,9 @@
 # packaging/transcribe-probe/probe.patch adds that to upstream transcribe.cpp v0.5.2 (MIT): with
 # language="auto" Cohere scores its own language token first. Only the transcribe library changes;
 # the ggml libraries and backend modules stay the PyPI wheel's own, so each lane builds just the
-# `transcribe` target with the wheel's settings (upstream pyproject.toml):
+# `transcribe` target with the wheel's settings (upstream pyproject.toml). SKBUILD=ON is what
+# scikit-build-core sets for the wheel: it brings the wheel's hygiene (no OpenMP, no system BLAS,
+# Metal library embedded) and its plain library names (libggml.so, not libggml.so.1).
 #   Windows  MSVC, ggml backends as loadable modules, conservative x86
 #   Linux    the same inside manylinux_2_28 (glibc 2.28, like the wheel), RUNPATH $ORIGIN
 #   Mac      Apple clang, Metal, macOS 11.0, @loader_path
@@ -102,7 +104,7 @@ jobs:
         run: |
           set -euo pipefail
           cmake -S upstream -B build -A x64 -DCMAKE_BUILD_TYPE=Release \
-            -DTRANSCRIBE_BUILD_SHARED=ON -DTRANSCRIBE_BUILD_TESTS=OFF -DTRANSCRIBE_BUILD_EXAMPLES=OFF -DTRANSCRIBE_BUILD_TOOLS=OFF \
+            -DSKBUILD=ON -DTRANSCRIBE_BUILD_SHARED=ON -DTRANSCRIBE_BUILD_TESTS=OFF -DTRANSCRIBE_BUILD_EXAMPLES=OFF -DTRANSCRIBE_BUILD_TOOLS=OFF \
             -DTRANSCRIBE_USE_OPENMP=OFF -DTRANSCRIBE_USE_SYSTEM_BLAS=OFF \
             -DTRANSCRIBE_GGML_BACKEND_DL=ON -DTRANSCRIBE_X86_CONSERVATIVE=ON -DGGML_NATIVE=OFF -DTRANSCRIBE_VULKAN=OFF
           cmake --build build --config Release --target transcribe --parallel
@@ -114,7 +116,7 @@ jobs:
           set -euo pipefail
           docker run --rm -v "$PWD:/w" -w /w "$MANYLINUX" bash -euo pipefail -c '
             cmake -S upstream -B build -DCMAKE_BUILD_TYPE=Release \
-              -DTRANSCRIBE_BUILD_SHARED=ON -DTRANSCRIBE_BUILD_TESTS=OFF -DTRANSCRIBE_BUILD_EXAMPLES=OFF -DTRANSCRIBE_BUILD_TOOLS=OFF \
+              -DSKBUILD=ON -DTRANSCRIBE_BUILD_SHARED=ON -DTRANSCRIBE_BUILD_TESTS=OFF -DTRANSCRIBE_BUILD_EXAMPLES=OFF -DTRANSCRIBE_BUILD_TOOLS=OFF \
               -DTRANSCRIBE_USE_OPENMP=OFF -DTRANSCRIBE_USE_SYSTEM_BLAS=OFF \
               -DTRANSCRIBE_GGML_BACKEND_DL=ON -DTRANSCRIBE_X86_CONSERVATIVE=ON -DGGML_NATIVE=OFF -DTRANSCRIBE_VULKAN=OFF \
               -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON "-DCMAKE_INSTALL_RPATH=\$ORIGIN"
@@ -136,7 +138,7 @@ jobs:
         run: |
           set -euo pipefail
           cmake -S upstream -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DTRANSCRIBE_BUILD_SHARED=ON -DTRANSCRIBE_BUILD_TESTS=OFF -DTRANSCRIBE_BUILD_EXAMPLES=OFF -DTRANSCRIBE_BUILD_TOOLS=OFF \
+            -DSKBUILD=ON -DTRANSCRIBE_BUILD_SHARED=ON -DTRANSCRIBE_BUILD_TESTS=OFF -DTRANSCRIBE_BUILD_EXAMPLES=OFF -DTRANSCRIBE_BUILD_TOOLS=OFF \
             -DTRANSCRIBE_USE_OPENMP=OFF -DTRANSCRIBE_USE_SYSTEM_BLAS=OFF \
             -DTRANSCRIBE_METAL=ON -DGGML_NATIVE=OFF -DGGML_METAL_EMBED_LIBRARY=ON \
             -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH=@loader_path
