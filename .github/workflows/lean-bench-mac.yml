@@ -92,11 +92,21 @@ jobs:
           venv/bin/python -I bench/lean/lean_gguf.py "model/$MODEL_FILE" lean.gguf
 
       - name: Bench (Metal)
+        timeout-minutes: 25
+        env:
+          BENCH_CLIPS: '3'
+          BENCH_REPEATS: '1'
+          BENCH_TIMEOUT_S: '600'
         run: |
           venv/bin/python -I bench/lean/lean_bench.py upstream/samples metal.json metal 4 \
             "A-today=model/$MODEL_FILE" "B-8bit=lean.gguf"
 
       - name: Bench (Mac CPU, for reference)
+        timeout-minutes: 20
+        env:
+          BENCH_CLIPS: '3'
+          BENCH_REPEATS: '1'
+          BENCH_TIMEOUT_S: '600'
         run: |
           venv/bin/python -I bench/lean/lean_bench.py upstream/samples cpu.json cpu 3 \
             "A-today=model/$MODEL_FILE" "B-8bit=lean.gguf" \
