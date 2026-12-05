@@ -1,0 +1,164 @@
+diff --git a/src/arch/cohere/capabilities.cpp b/src/arch/cohere/capabilities.cpp
+index af8ed02..c4df30d 100644
+--- a/src/arch/cohere/capabilities.cpp
++++ b/src/arch/cohere/capabilities.cpp
+@@ -9,6 +9,8 @@ void apply_family_invariants(transcribe_model & model) {
+ 
+     caps.native_sample_rate = 16000;
+     caps.supports_translate = false;
++    // language="auto": one decoder step scores the <|lang|> slot (run()).
++    caps.supports_language_detect = true;
+ 
+     // <|notimestamp|> is hard-wired, so the token stream carries no
+     // alignment info: emit text-only with zeroed timings, advertise NONE.
+diff --git a/src/arch/cohere/model.cpp b/src/arch/cohere/model.cpp
+index e7f9e05..b602f43 100644
+--- a/src/arch/cohere/model.cpp
++++ b/src/arch/cohere/model.cpp
+@@ -855,7 +855,24 @@ transcribe_status run(transcribe_session *          session,
+     //   <|{lang}|> <|{lang}|>
+     //   <|pnc|> <|noitn|> <|notimestamp|> <|nodiarize|>
+     //
+-    const char * lang = (params && params->language) ? params->language : "en";
++    // "auto" is resolved by the language probe below, after cross-attention
++    // K/V exist; "en" only fills the slot until then.
++    // "auto" may carry a preference, "auto:<code>:<bias>": <bias> is added to that language's
++    // score before the pick, so a side that has been speaking <code> needs a clear win to switch.
++    const bool   detect_language = params && params->language && std::strncmp(params->language, "auto", 4) == 0 &&
++                                 (params->language[4] == '\0' || params->language[4] == ':');
++    const char * lang = (params && params->language && !detect_language) ? params->language : "en";
++    std::string  detected_language;
++    std::string  prefer_language;
++    float        prefer_bias = 0.0f;
++    if (detect_language && params->language[4] == ':') {
++        const std::string spec(params->language + 5);
++        const size_t      colon = spec.find(':');
++        prefer_language          = spec.substr(0, colon);
++        if (colon != std::string::npos) {
++            prefer_bias = std::strtof(spec.c_str() + colon + 1, nullptr);
++        }
++    }
+ 
+     // The dispatcher (transcribe_run) rejects unsupported caller languages
+     // before this handler; the NULL -> "en" default applies only when the
+@@ -974,6 +991,96 @@ transcribe_status run(transcribe_session *          session,
+         cc->kv_cache.cross_populated = true;
+     }
+ 
++    // ----- Language probe (language="auto") -----
++    // One decoder pass over the preamble that precedes the language slot
++    // (▁ <|startofcontext|> <|startoftranscript|> <|emo:undefined|>). The
++    // advertised <|lang|> token with the highest logit at the last position
++    // fills both language slots of the real prompt. The prompt pass below
++    // starts again at position 0, so the probe's self-attn writes are
++    // simply overwritten.
++    if (detect_language) {
++        constexpr int probe_len = 4;
++        std::vector<std::pair<std::string, int>> candidates;
++        for (int i = 0; i < cm->caps.n_languages; ++i) {
++            const char * code = cm->caps.languages ? cm->caps.languages[i] : nullptr;
++            if (code == nullptr) {
++                continue;
++            }
++            const int id = cm->tok.find(std::string("<|") + code + "|>");
++            if (id >= 0) {
++                candidates.emplace_back(code, id);
++            }
++        }
++        if (candidates.empty()) {
++            log_msg(TRANSCRIBE_LOG_LEVEL_WARN,
++                    "cohere run: language detection requested but no <|lang|> candidate token resolves; "
++                    "defaulting to 'en'");
++            detected_language = "en";
++        } else {
++            if (!new_compute_ctx(4 * 1024 * 1024)) {
++                transcribe::log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
++                                    "cohere run: ggml_init for language probe failed — out of memory.");
++                return TRANSCRIBE_ERR_OOM;
++            }
++            DecoderBuild pb = build_decoder_graph_kv(cc->compute_ctx, cm->weights, cm->hparams, cc->kv_cache, probe_len,
++                                                     /*n_past=*/0, T_enc, /*skip_log_softmax=*/false,
++                                                     cc->decoder_use_flash);
++            if (pb.out == nullptr || pb.graph == nullptr) {
++                log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "cohere run: build_decoder_graph_kv (language probe) failed");
++                return TRANSCRIBE_ERR_GGUF;
++            }
++            ggml_backend_sched_reset(cc->sched);
++            if (!TRANSCRIBE_ALLOC_SCHED_GRAPH(cc->sched, pb.graph, "cohere")) {
++                transcribe::log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
++                                    "cohere run: language probe graph allocation failed — out of memory.");
++                return TRANSCRIBE_ERR_OOM;
++            }
++            ggml_backend_tensor_set(pb.token_ids_in, prompt_ids.data(), 0, probe_len * sizeof(int32_t));
++            const int32_t probe_pos[probe_len] = { 0, 1, 2, 3 };
++            ggml_backend_tensor_set(pb.pos_ids_in, probe_pos, 0, sizeof(probe_pos));
++            if (ggml_tensor * mask_input = find_mask_input(); mask_input != nullptr) {
++                std::vector<float> mask_data(static_cast<size_t>(probe_len) * probe_len);
++                for (int q = 0; q < probe_len; ++q) {
++                    for (int k = 0; k < probe_len; ++k) {
++                        mask_data[static_cast<size_t>(q) * probe_len + k] = (k <= q) ? 0.0f : -1e9f;
++                    }
++                }
++                ggml_backend_tensor_set(mask_input, mask_data.data(), 0, mask_data.size() * sizeof(float));
++            }
++            if (const ggml_status gs = ggml_backend_sched_graph_compute(cc->sched, pb.graph);
++                gs != GGML_STATUS_SUCCESS) {
++                log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "cohere run: language probe compute failed (%d)",
++                        static_cast<int>(gs));
++                return TRANSCRIBE_ERR_BACKEND;
++            }
++            const int64_t      vocab_size = pb.out->ne[0];
++            std::vector<float> last(static_cast<size_t>(vocab_size));
++            ggml_backend_tensor_get(pb.out, last.data(), static_cast<size_t>(probe_len - 1) * vocab_size * sizeof(float),
++                                    last.size() * sizeof(float));
++            auto score = [&](size_t i) {
++                return last[candidates[i].second] + (candidates[i].first == prefer_language ? prefer_bias : 0.0f);
++            };
++            size_t best = 0;
++            for (size_t i = 1; i < candidates.size(); ++i) {
++                if (score(i) > score(best)) {
++                    best = i;
++                }
++            }
++            detected_language = candidates[best].first;
++            prompt_ids[4] = prompt_ids[5] = candidates[best].second;
++            if (std::getenv("TRANSCRIBE_LANG_PROBE_LOG") != nullptr) {
++                std::string scores;
++                for (const auto & c : candidates) {
++                    char buf[48];
++                    std::snprintf(buf, sizeof(buf), " %s=%.3f", c.first.c_str(), last[c.second]);
++                    scores += buf;
++                }
++                log_msg(TRANSCRIBE_LOG_LEVEL_INFO, "cohere language probe: %s (%s )", detected_language.c_str(),
++                        scores.c_str());
++            }
++        }
++    }
++
+     // ----- Prompt pass with KV cache -----
+     {
+         if (!new_compute_ctx(4 * 1024 * 1024)) {
+@@ -1048,6 +1155,7 @@ transcribe_status run(transcribe_session *          session,
+ 
+         // Greedy decode from last prompt position.
+         cc->clear_result();
++        cc->detected_language = detected_language;
+ 
+         // Load-time validation guarantees eos_token_id >= 0; no
+         // fallback is needed here. See the tokenizer.eos_id() check
+diff --git a/src/transcribe-asr.cpp b/src/transcribe-asr.cpp
+index ffbfa0c..f8d39dd 100644
+--- a/src/transcribe-asr.cpp
++++ b/src/transcribe-asr.cpp
+@@ -125,7 +125,10 @@ transcribe_status validate_run_params_common(const transcribe_session * session,
+             return TRANSCRIBE_ERR_UNSUPPORTED_TIMESTAMPS;
+         }
+     }
+-    if (params->language != nullptr && session->model->caps.n_languages > 0 &&
++    const bool auto_language = params->language != nullptr && std::strncmp(params->language, "auto", 4) == 0 &&
++                               (params->language[4] == '\0' || params->language[4] == ':') &&
++                               session->model->caps.supports_language_detect;
++    if (params->language != nullptr && !auto_language && session->model->caps.n_languages > 0 &&
+         session->model->caps.languages != nullptr) {
+         bool found = false;
+         for (int i = 0; i < session->model->caps.n_languages; ++i) {
