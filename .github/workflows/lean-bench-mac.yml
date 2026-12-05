@@ -1,0 +1,111 @@
+# Test only (branch exp/lean-bench, never main): does a Cohere GGUF with 8-bit pointwise conv
+# kernels use less memory on a Mac's Metal GPU, at what speed, with what text? Builds transcribe.cpp
+# v0.5.2 + Scribe's probe patch + lean.patch, swaps it into the PyPI wheel in a venv and runs
+# lean_bench.py on upstream's sample clips: A = shipped model, B = 8-bit pointwise copy.
+name: Lean bench (Mac Metal)
+
+on:
+  push:
+    branches: [exp/lean-bench]
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM: https://github.com/handy-computer/transcribe.cpp
+  COMMIT: af4ea6d44ebf23ab6b70b6d698b8bb50d2ec3982
+  MODEL_REPO: handy-computer/cohere-transcribe-arabic-07-2026-gguf
+  MODEL_REV: 5e6b33c211458ac69347d297abb6d47a250c328f
+  MODEL_FILE: cohere-transcribe-arabic-07-2026-Q4_K_M.gguf
+  MODEL_SHA256: 4671080cd10ffc6166e1e1b36216f9b51e1455f170d55c59cff7b81332ad4621
+
+jobs:
+  metal:
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: bench
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+
+      - name: Source plus patches
+        run: |
+          set -euo pipefail
+          git init -q upstream
+          git -C upstream fetch -q --depth 1 "$UPSTREAM" "$COMMIT"
+          git -C upstream checkout -q FETCH_HEAD
+          git -C upstream apply "$PWD/bench/lean/probe.patch"
+          git -C upstream apply "$PWD/bench/lean/lean.patch"
+          git -C upstream diff --stat
+
+      - name: Build (Metal, as the wheel)
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+          CC: /usr/bin/clang
+          CXX: /usr/bin/clang++
+        run: |
+          set -euo pipefail
+          cmake -S upstream -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DSKBUILD=ON -DTRANSCRIBE_BUILD_SHARED=ON -DTRANSCRIBE_BUILD_TESTS=OFF -DTRANSCRIBE_BUILD_EXAMPLES=OFF -DTRANSCRIBE_BUILD_TOOLS=OFF \
+            -DTRANSCRIBE_USE_OPENMP=OFF -DTRANSCRIBE_USE_SYSTEM_BLAS=OFF \
+            -DTRANSCRIBE_METAL=ON -DGGML_NATIVE=OFF -DGGML_METAL_EMBED_LIBRARY=ON \
+            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH=@loader_path
+          cmake --build build --target transcribe --parallel
+          mkdir -p out && cp -L "$(find build -name libtranscribe.dylib | head -1)" out/libtranscribe.dylib
+          for dep in $(otool -L out/libtranscribe.dylib | awk 'NR>2 && $1 ~ /^@rpath\/libggml/ {print $1}'); do
+            install_name_tool -change "$dep" "@loader_path/${dep#@rpath/}" out/libtranscribe.dylib
+          done
+          codesign --force --sign - out/libtranscribe.dylib
+
+      - name: Wheel in a venv, test library swapped in
+        run: |
+          set -euo pipefail
+          python -m venv venv
+          venv/bin/python -m pip install --disable-pip-version-check -q --only-binary=:all: \
+            transcribe-cpp==0.5.2 transcribe-cpp-native==0.5.2 numpy==2.2.6 psutil==7.2.2 gguf==0.19.0
+          native=$(venv/bin/python -c 'import transcribe_cpp_native, pathlib; print(pathlib.Path(transcribe_cpp_native.__file__).parent / "_native")')
+          cp out/libtranscribe.dylib "$native/libtranscribe.dylib"
+
+      - name: Model cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: model
+          key: cohere-${{ env.MODEL_REV }}-${{ env.MODEL_FILE }}
+
+      - name: Model and its 8-bit pointwise copy
+        run: |
+          set -euo pipefail
+          mkdir -p model
+          if [ ! -f "model/$MODEL_FILE" ]; then
+            curl -fSL --retry 3 -o "model/$MODEL_FILE.part" "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REV/$MODEL_FILE"
+            mv "model/$MODEL_FILE.part" "model/$MODEL_FILE"
+          fi
+          echo "$MODEL_SHA256  model/$MODEL_FILE" | shasum -a 256 -c -
+          venv/bin/python -I bench/lean/lean_gguf.py "model/$MODEL_FILE" lean.gguf
+
+      - name: Bench (Metal)
+        run: |
+          venv/bin/python -I bench/lean/lean_bench.py upstream/samples metal.json metal 4 \
+            "A-today=model/$MODEL_FILE" "B-8bit=lean.gguf"
+
+      - name: Bench (Mac CPU, for reference)
+        run: |
+          venv/bin/python -I bench/lean/lean_bench.py upstream/samples cpu.json cpu 3 \
+            "A-today=model/$MODEL_FILE" "B-8bit=lean.gguf" \
+            "C-repack=model/$MODEL_FILE,TRANSCRIBE_COHERE_CPU_REPACK=1" "D-both=lean.gguf,TRANSCRIBE_COHERE_CPU_REPACK=1"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: lean-bench-mac
+          path: |
+            metal.json
+            cpu.json
