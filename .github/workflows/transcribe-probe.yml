@@ -144,6 +144,12 @@ jobs:
             -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH=@loader_path
           cmake --build build --target transcribe --parallel
           mkdir -p out && cp -L "$(find build -name libtranscribe.dylib | head -1)" out/libtranscribe.dylib
+          # the wheel's repair step (delocate) points the ggml loads at @loader_path; do the same,
+          # then sign it again ad hoc (arm64 loads no unsigned code; the app build signs it for real)
+          for dep in $(otool -L out/libtranscribe.dylib | awk 'NR>2 && $1 ~ /^@rpath\/libggml/ {print $1}'); do
+            install_name_tool -change "$dep" "@loader_path/${dep#@rpath/}" out/libtranscribe.dylib
+          done
+          codesign --force --sign - out/libtranscribe.dylib
           otool -L out/libtranscribe.dylib
           otool -l out/libtranscribe.dylib | grep -A4 -E 'LC_RPATH|LC_BUILD_VERSION'
 
