@@ -62,7 +62,7 @@ jobs:
           esac
           ls -d /opt/*/resources/python/bin/python3
       - name: 0.3.0 loads the engine
-        run: cd / && /opt/*/resources/python/bin/python3 -I "$GITHUB_WORKSPACE/upgrade/check.py" "${{ matrix.kind }} 0.3.0"
+        run: cd / && /opt/*/resources/python/bin/python3 -I -B "$GITHUB_WORKSPACE/upgrade/check.py" "${{ matrix.kind }} 0.3.0"
       - name: Upgrade to 0.4.2 (the system's own tool)
         run: |
           case "${{ matrix.kind }}" in
@@ -71,7 +71,7 @@ jobs:
             pacman) pacman -U --noconfirm "/tmp/${{ matrix.new }}" >/dev/null ;;
           esac
       - name: 0.4.2 after the upgrade loads the engine
-        run: cd / && /opt/*/resources/python/bin/python3 -I "$GITHUB_WORKSPACE/upgrade/check.py" "${{ matrix.kind }} upgraded to 0.4.2"
+        run: cd / && /opt/*/resources/python/bin/python3 -I -B "$GITHUB_WORKSPACE/upgrade/check.py" "${{ matrix.kind }} upgraded to 0.4.2"
 
   windows:
     runs-on: windows-latest
