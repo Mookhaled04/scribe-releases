@@ -1,0 +1,226 @@
+diff --git a/src/arch/cohere/cohere.h b/src/arch/cohere/cohere.h
+index 09f1449..47a7151 100644
+--- a/src/arch/cohere/cohere.h
++++ b/src/arch/cohere/cohere.h
+@@ -150,6 +150,11 @@ struct CohereModel final : public transcribe_model {
+     ggml_context *        conv_pw_f32_ctx    = nullptr;
+     ggml_backend_buffer_t conv_pw_f32_buffer = nullptr;
+ 
++    // Scribe: optional CPU_REPACK copies of quantized encoder weights
++    // (TRANSCRIBE_COHERE_CPU_REPACK=1). The originals stay in the (mapped) GGUF buffer.
++    ggml_context *        cpu_repack_ctx    = nullptr;
++    ggml_backend_buffer_t cpu_repack_buffer = nullptr;
++
+     std::optional<transcribe::MelFrontend> mel;
+ 
+     CohereModel() = default;
+diff --git a/src/arch/cohere/model.cpp b/src/arch/cohere/model.cpp
+index b602f43..d5f551e 100644
+--- a/src/arch/cohere/model.cpp
++++ b/src/arch/cohere/model.cpp
+@@ -187,6 +187,14 @@ bool kv_cache_init_batched(CohereKvCache & cache,
+ }
+ 
+ CohereModel::~CohereModel() {
++    if (cpu_repack_buffer != nullptr) {
++        safe_buffer_free(cpu_repack_buffer);
++        cpu_repack_buffer = nullptr;
++    }
++    if (cpu_repack_ctx != nullptr) {
++        ggml_free(cpu_repack_ctx);
++        cpu_repack_ctx = nullptr;
++    }
+     if (q_bias_fused_ctx != nullptr) {
+         ggml_free(q_bias_fused_ctx);
+         q_bias_fused_ctx = nullptr;
+@@ -436,6 +444,135 @@ transcribe_status promote_conv_pw_to_f32_on_cpu(CohereModel & m) {
+                                                           &m.conv_pw_f32_buffer);
+ }
+ 
++
++// Scribe: metadata-only probe. The extra buffer's supports_op callback checks the
++// selected CPU's repack traits without reading tensor data or running a graph.
++bool supports_cpu_repack(ggml_backend_dev_t device, ggml_backend_buffer_t buffer, const ggml_tensor * source) {
++    ggml_tensor weight = *source;
++    weight.buffer      = buffer;
++    weight.data        = nullptr;
++    weight.extra       = nullptr;
++    ggml_tensor input  = {};
++    input.type         = GGML_TYPE_F32;
++    input.ne[0]        = source->ne[0];
++    input.ne[1]        = 2;
++    input.ne[2] = input.ne[3] = 1;
++    ggml_tensor op            = {};
++    op.op                     = GGML_OP_MUL_MAT;
++    op.type                   = GGML_TYPE_F32;
++    op.src[0]                 = &weight;
++    op.src[1]                 = &input;
++    op.ne[0]                  = source->ne[1];
++    op.ne[1]                  = 2;
++    op.ne[2] = op.ne[3] = 1;
++    return ggml_backend_dev_supports_op(device, &op);
++}
++
++// Scribe: TRANSCRIBE_COHERE_CPU_REPACK=1 copies the quantized encoder matrices into ggml's
++// CPU_REPACK buffer, whose matmul kernels are faster on x86. CPU primary only.
++transcribe_status repack_encoder_on_cpu(CohereModel & m) {
++    if (!transcribe::env::flag("TRANSCRIBE_COHERE_CPU_REPACK")) {
++        return TRANSCRIBE_OK;
++    }
++    if (m.plan.primary_kind != BackendKind::Cpu) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_INFO, "cohere: CPU_REPACK skipped (not a CPU primary)");
++        return TRANSCRIBE_OK;
++    }
++    // Resolve through this backend's registry: CPU symbols may live in a
++    // dynamically loaded ISA module and must not be linked directly here.
++    ggml_backend_dev_t device = ggml_backend_get_device(m.plan.primary);
++    ggml_backend_reg_t reg    = device != nullptr ? ggml_backend_dev_backend_reg(device) : nullptr;
++    auto get_extra = reg != nullptr ? reinterpret_cast<ggml_backend_dev_get_extra_bufts_t>(
++                                          ggml_backend_reg_get_proc_address(reg, "ggml_backend_dev_get_extra_bufts")) :
++                                      nullptr;
++    ggml_backend_buffer_type_t repack_type = nullptr;
++    if (get_extra != nullptr) {
++        ggml_backend_buffer_type_t * types = get_extra(device);
++        for (size_t i = 0; types != nullptr && types[i] != nullptr; ++i) {
++            if (std::strcmp(ggml_backend_buft_name(types[i]), "CPU_REPACK") == 0 &&
++                ggml_backend_dev_supports_buft(device, types[i])) {
++                repack_type = types[i];
++                break;
++            }
++        }
++    }
++    if (repack_type == nullptr) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_INFO, "cohere: CPU_REPACK skipped (extra buffer unavailable)");
++        return TRANSCRIBE_OK;
++    }
++    std::unique_ptr<ggml_backend_buffer, decltype(&safe_buffer_free)> probe(
++        ggml_backend_buft_alloc_buffer(repack_type, 1), &safe_buffer_free);
++    if (!probe) {
++        return TRANSCRIBE_ERR_OOM;
++    }
++
++    // Encoder-only catalog: linear weights and the (lean GGUF) 2-D pointwise kernels.
++    std::vector<ggml_tensor **> candidates = { &m.weights.pre_encode.out_w, &m.weights.enc_dec_proj.weight };
++    for (auto & b : m.weights.blocks) {
++        candidates.insert(candidates.end(), { &b.ff1_lin1_w, &b.ff1_lin2_w, &b.attn_q_w, &b.attn_k_w, &b.attn_v_w,
++                                              &b.attn_out_w, &b.attn_pos_w, &b.ff2_lin1_w, &b.ff2_lin2_w,
++                                              &b.conv_pw1_w, &b.conv_pw2_w });
++    }
++    std::vector<ggml_tensor **> slots;
++    size_t                      source_bytes = 0;
++    for (ggml_tensor ** slot : candidates) {
++        const ggml_tensor * source = *slot;
++        if (source == nullptr || !ggml_is_quantized(source->type) || ggml_n_dims(source) != 2 ||
++            !ggml_is_contiguous(source) || source->view_src != nullptr || source->buffer == nullptr ||
++            source->ne[0] % ggml_blck_size(source->type) != 0 || source->ne[1] % 8 != 0 ||
++            !supports_cpu_repack(device, probe.get(), source)) {
++            continue;
++        }
++        slots.push_back(slot);
++        source_bytes += ggml_nbytes(source);
++    }
++    if (slots.empty()) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_INFO, "cohere: CPU_REPACK skipped (no supported encoder matrices)");
++        return TRANSCRIBE_OK;
++    }
++
++    ggml_init_params params{};
++    params.mem_size  = slots.size() * ggml_tensor_overhead() + 256;
++    params.no_alloc  = true;
++    m.cpu_repack_ctx = ggml_init(params);
++    if (m.cpu_repack_ctx == nullptr) {
++        return TRANSCRIBE_ERR_OOM;
++    }
++    std::vector<ggml_tensor *> packed;
++    packed.reserve(slots.size());
++    for (ggml_tensor ** slot : slots) {
++        ggml_tensor * tensor = ggml_dup_tensor(m.cpu_repack_ctx, *slot);
++        ggml_set_name(tensor, ggml_get_name(*slot));
++        packed.push_back(tensor);
++    }
++    m.cpu_repack_buffer = ggml_backend_alloc_ctx_tensors_from_buft(m.cpu_repack_ctx, repack_type);
++    if (m.cpu_repack_buffer == nullptr) {
++        return TRANSCRIBE_ERR_OOM;
++    }
++    ggml_backend_buffer_set_usage(m.cpu_repack_buffer, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++
++    // CPU_REPACK's setter wants offset zero and the whole tensor in one call.
++    std::vector<uint8_t> bytes;
++    for (size_t i = 0; i < slots.size(); ++i) {
++        const ggml_tensor * source = *slots[i];
++        if (packed[i]->extra == nullptr || !supports_cpu_repack(device, m.cpu_repack_buffer, packed[i])) {
++            log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "cohere: CPU_REPACK trait initialization failed for %s",
++                    ggml_get_name(source));
++            return TRANSCRIBE_ERR_BACKEND;
++        }
++        bytes.resize(ggml_nbytes(source));
++        ggml_backend_tensor_get(source, bytes.data(), 0, bytes.size());
++        ggml_backend_tensor_set(packed[i], bytes.data(), 0, bytes.size());
++    }
++    // Publish replacements only after every upload succeeded.
++    for (size_t i = 0; i < slots.size(); ++i) {
++        *slots[i] = packed[i];
++    }
++    log_msg(TRANSCRIBE_LOG_LEVEL_INFO, "cohere: CPU_REPACK enabled: %zu encoder matrices, %zu source bytes, %zu packed bytes",
++            slots.size(), source_bytes, ggml_backend_buffer_get_size(m.cpu_repack_buffer));
++    return TRANSCRIBE_OK;
++}
++
+ constexpr const char k_default_variant[] = "cohere-asr";
+ 
+ // Generation reserve: floor under the per-run decode budget.
+@@ -614,6 +751,10 @@ transcribe_status load(Loader & loader, const transcribe_model_load_params * par
+         return st;
+     }
+ 
++    if (const transcribe_status st = repack_encoder_on_cpu(*m); st != TRANSCRIBE_OK) {
++        return st;
++    }
++
+     m->t_load_us = ggml_time_us() - t_load_start;
+     *out_model   = m.release();
+     return TRANSCRIBE_OK;
+diff --git a/src/arch/cohere/weights.cpp b/src/arch/cohere/weights.cpp
+index ab48689..296878f 100644
+--- a/src/arch/cohere/weights.cpp
++++ b/src/arch/cohere/weights.cpp
+@@ -342,11 +342,23 @@ transcribe_status build_cohere_weights(ggml_context * ctx_meta, const CohereHPar
+         // Conv module (with bias on pointwise and depthwise).
+         GET_F32(b.norm_conv_w, lname("enc.blocks.%d.norm_conv.weight", i), d_model);
+         GET_F32(b.norm_conv_b, lname("enc.blocks.%d.norm_conv.bias", i), d_model);
+-        GET_CONV(b.conv_pw1_w, lname("enc.blocks.%d.conv.pointwise1.weight", i), 1, d_model, 2 * d_model);
++        // Scribe: a lean GGUF stores the 1x1 pointwise kernels as 2-D quantized matrices
++        // [d_model, out]; the graph then takes the direct mul_mat path (conformer.cpp).
++        if (ggml_tensor * pw = ggml_get_tensor(ctx_meta, lname("enc.blocks.%d.conv.pointwise1.weight", i));
++            pw != nullptr && ggml_n_dims(pw) == 2 && ggml_is_quantized(pw->type)) {
++            GET_LIN(b.conv_pw1_w, lname("enc.blocks.%d.conv.pointwise1.weight", i), d_model, 2 * d_model);
++        } else {
++            GET_CONV(b.conv_pw1_w, lname("enc.blocks.%d.conv.pointwise1.weight", i), 1, d_model, 2 * d_model);
++        }
+         GET_F32(b.conv_pw1_b, lname("enc.blocks.%d.conv.pointwise1.bias", i), 2 * d_model);
+         GET_CONV(b.conv_dw_w, lname("enc.blocks.%d.conv.depthwise.weight", i), k, 1, d_model);
+         GET_F32(b.conv_dw_b, lname("enc.blocks.%d.conv.depthwise.bias", i), d_model);
+-        GET_CONV(b.conv_pw2_w, lname("enc.blocks.%d.conv.pointwise2.weight", i), 1, d_model, d_model);
++        if (ggml_tensor * pw = ggml_get_tensor(ctx_meta, lname("enc.blocks.%d.conv.pointwise2.weight", i));
++            pw != nullptr && ggml_n_dims(pw) == 2 && ggml_is_quantized(pw->type)) {
++            GET_LIN(b.conv_pw2_w, lname("enc.blocks.%d.conv.pointwise2.weight", i), d_model, d_model);
++        } else {
++            GET_CONV(b.conv_pw2_w, lname("enc.blocks.%d.conv.pointwise2.weight", i), 1, d_model, d_model);
++        }
+         GET_F32(b.conv_pw2_b, lname("enc.blocks.%d.conv.pointwise2.bias", i), d_model);
+         GET_F32(b.conv_bn_w, lname("enc.blocks.%d.conv.bn.weight", i), d_model);
+         GET_F32(b.conv_bn_b, lname("enc.blocks.%d.conv.bn.bias", i), d_model);
+diff --git a/src/conformer/conformer.cpp b/src/conformer/conformer.cpp
+index 9b6c2de..8f34c9b 100644
+--- a/src/conformer/conformer.cpp
++++ b/src/conformer/conformer.cpp
+@@ -367,7 +367,8 @@ ggml_tensor * conv_module(ggml_context * ctx, ggml_tensor * x, const BlockView &
+     // conv_pad_mask no longer broadcasts and ggml aborts. Force the
+     // batch-aware direct path at B > 1 regardless of backend policy or
+     // TRANSCRIBE_CONV_NO_DIRECT_PW (correctness beats the perf override).
+-    const bool direct_pw = policy.direct_pw || B > 1;
++    // Scribe: 2-D quantized pointwise kernels (lean GGUF) have no im2col form.
++    const bool direct_pw = policy.direct_pw || B > 1 || ggml_n_dims(b.conv_pw1_w) == 2;
+ 
+     if (direct_pw) {
+         // Pointwise conv 1 as direct mul_mat in [d_model, T, B] layout.
