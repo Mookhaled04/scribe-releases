@@ -1,0 +1,128 @@
+# Build and publish Cohere Transcribe V4 sub-1 GiB GGUF (966 MiB) on a free GitHub runner.
+# Place this workflow in Mookhaled04/scribe-releases/.github/workflows/cohere-v4-model.yml
+# so your local machine uploads 0 MB.
+#
+# Uses:
+#   - Built-in GITHUB_TOKEN to publish the 966 MiB GGUF to a GitHub Release on scribe-releases.
+#   - secrets.SCRIBE_BRIDGE_TOKEN (already configured in scribe-releases) to read build_v4_gguf.py
+#     from Mookhaled04/meet-scribe.
+#   - Optional secrets.HF_TOKEN + hf_repo input if you also want a HuggingFace mirror.
+name: Build Cohere V4 Model
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to create on scribe-releases"
+        required: true
+        default: "cohere-v4-sub1g-1"
+      meet_scribe_ref:
+        description: "Branch or commit of Mookhaled04/meet-scribe holding build_v4_gguf.py"
+        required: true
+        default: "main"
+      hf_repo:
+        description: "Optional HuggingFace repo (e.g. user/cohere-transcribe-arabic-v4) to also mirror to"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-v4:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      UPSTREAM_URL: https://huggingface.co/handy-computer/cohere-transcribe-arabic-07-2026-gguf/resolve/5e6b33c211458ac69347d297abb6d47a250c328f/cohere-transcribe-arabic-07-2026-Q4_K_M.gguf
+      UPSTREAM_SHA256: 4671080cd10ffc6166e1e1b36216f9b51e1455f170d55c59cff7b81332ad4621
+      OUT_NAME: cohere-transcribe-arabic-07-2026-v4-sub1g.gguf
+    steps:
+      - name: Checkout build script from meet-scribe
+        uses: actions/checkout@v4
+        with:
+          repository: Mookhaled04/meet-scribe
+          ref: ${{ inputs.meet_scribe_ref }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/native/cohere-safe-pack/build_v4_gguf.py
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install quantizer dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install transcribe-cpp-native==0.5.2 gguf==0.19.0 numpy
+
+      - name: Download & verify upstream Q4_K_M GGUF
+        run: |
+          mkdir -p work
+          curl -fL --retry 3 --retry-delay 5 -o work/base.gguf "$UPSTREAM_URL"
+          echo "$UPSTREAM_SHA256  work/base.gguf" | sha256sum -c -
+
+      - name: Build V4 sub-1 GiB GGUF
+        id: build
+        run: |
+          python scripts/native/cohere-safe-pack/build_v4_gguf.py \
+            --input work/base.gguf \
+            --output "work/$OUT_NAME"
+          rm -f work/base.gguf
+          SIZE=$(stat -c%s "work/$OUT_NAME")
+          SHA=$(sha256sum "work/$OUT_NAME" | awk '{print $1}')
+          echo "$SHA  $OUT_NAME" > work/SHA256SUMS.txt
+          echo "size=$SIZE" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Built $OUT_NAME ($SIZE bytes, sha256=$SHA)"
+
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG exists already: bump release_tag instead of replacing its files"
+            exit 1
+          else
+            gh release create "$TAG" "work/$OUT_NAME" work/SHA256SUMS.txt \
+              --prerelease --latest=false \
+              --title "Cohere Transcribe Arabic V4 Sub-1 GiB ($TAG)" \
+              --notes "Built from upstream Q4_K_M (sha256 \`$UPSTREAM_SHA256\`) via \`build_v4_gguf.py\`."
+          fi
+
+      - name: Optional HuggingFace mirror
+        if: inputs.hf_repo != ''
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_REPO: ${{ inputs.hf_repo }}
+        run: |
+          [ -n "$HF_TOKEN" ] || { echo "::error::HF_TOKEN secret is not set"; exit 1; }
+          pip install huggingface_hub
+          python - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          api.create_repo(os.environ["HF_REPO"], repo_type="model", exist_ok=True)
+          api.upload_file(
+              path_or_fileobj="work/" + os.environ["OUT_NAME"],
+              path_in_repo=os.environ["OUT_NAME"],
+              repo_id=os.environ["HF_REPO"],
+              repo_type="model",
+          )
+          PY
+
+      - name: Write pin snippet to job summary
+        run: |
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${{ inputs.release_tag }}/${OUT_NAME}"
+          {
+            echo "## Cohere V4 Model Published"
+            echo ""
+            echo "Paste into \`scribe_core/models.py\` (\`DOWNLOADS['cohere']\`):"
+            echo '```python'
+            echo "\"url\": \"${URL}\","
+            echo "\"size\": ${{ steps.build.outputs.size }},"
+            echo "\"sha256\": \"${{ steps.build.outputs.sha256 }}\","
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

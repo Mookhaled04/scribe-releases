@@ -97,6 +97,10 @@ jobs:
           test "$(git -C upstream rev-parse HEAD)" = "$commit"
           git -C upstream apply --check "$PWD/$probe/probe.patch"
           git -C upstream apply "$PWD/$probe/probe.patch"
+          if [ -f "$PWD/$probe/cohere-safe-pack.patch" ]; then
+            git -C upstream apply --check "$PWD/$probe/cohere-safe-pack.patch"
+            git -C upstream apply "$PWD/$probe/cohere-safe-pack.patch"
+          fi
           git -C upstream diff --stat
 
       - name: Build (Windows)
@@ -260,5 +264,5 @@ jobs:
           fi
           gh release create "$tag" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Transcribe probe library ($tag)" \
-            --notes "transcribe.cpp v0.5.2 plus Scribe's language probe (packaging/transcribe-probe/probe.patch in the source repo), built by run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. Used inside Scribe's own builds; not an app release." \
+            --notes "transcribe.cpp v0.5.2 plus Scribe's language probe + Cohere Safe Pack (packaging/transcribe-probe/probe.patch and cohere-safe-pack.patch in the source repo), built by run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. Used inside Scribe's own builds; not an app release." \
             out/win_amd64-* out/linux_x86_64-* out/macos_arm64-* out/SHA256SUMS.txt
