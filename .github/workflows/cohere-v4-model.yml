@@ -82,11 +82,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "$TAG exists already: bump release_tag instead of replacing its files"
             exit 1
           else
             gh release create "$TAG" "work/$OUT_NAME" work/SHA256SUMS.txt \
+              -R "$GITHUB_REPOSITORY" \
               --prerelease --latest=false \
               --title "Cohere Transcribe Arabic V4 Sub-1 GiB ($TAG)" \
               --notes "Built from upstream Q4_K_M (sha256 \`$UPSTREAM_SHA256\`) via \`build_v4_gguf.py\`."
