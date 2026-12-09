@@ -1,145 +1,52 @@
-# Installs a released Mac dmg the way a tester does: downloaded in a browser (so macOS marks it
-# quarantined), dragged to Applications, opened. CI's own downloads are never quarantined, so the
-# other Mac jobs only ever see the clean case. A tester on a real Mac (2026-12-01) got "failed
-# integrity check" until they removed the quarantine flag by hand; this reproduces that.
-#
-# For each macOS version it records: Gatekeeper's verdict, where the app really ran from (App
-# Translocation), every runtime file whose metadata moved while the app started, Scribe's
-# ENGINE_INTEGRITY log line, screenshots, then the same with the quarantine flag removed.
-#
-# Run: gh workflow run mac-install-test.yml -R Mookhaled04/scribe-releases -f tag=v0.3.0-daybreak.4
+# Throwaway probe on diag/mac-icon-crash: app.getFileIcon vs the sips loader, Electron 43.8.3.
 name: Mac install test
-
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release whose Mac dmg to install'
-        required: true
-        default: v0.3.0-daybreak.4
-
+        description: unused
+        required: false
 permissions:
   contents: read
-
 jobs:
-  quarantined:
+  probe:
     strategy:
       fail-fast: false
       matrix:
         os: [macos-26, xcode-27]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    env:
-      OUT: ${{ github.workspace }}/out
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          sparse-checkout: .github/mac-install
-
-      - name: Download the release dmg
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
+          sparse-checkout: .github/mac-icon-probe
+      - name: Electron 43.8.3 and a meeting app
         run: |
           set -euo pipefail
           sw_vers | tee -a "$GITHUB_STEP_SUMMARY"
-          mkdir -p "$RUNNER_TEMP/dl" "$OUT/shots"
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*-arm64.dmg' -p '*-arm64.dmg.sha256' -D "$RUNNER_TEMP/dl"
-          cd "$RUNNER_TEMP/dl"
-          shasum -a 256 -c ./*.sha256
-          echo "DMG=$RUNNER_TEMP/dl/$(ls *-arm64.dmg)" >> "$GITHUB_ENV"
-
-      - name: Gatekeeper on, dmg marked as a Safari download
-        run: |
-          set -euo pipefail
-          echo "gatekeeper before: $(spctl --status 2>&1)"
-          spctl --status 2>&1 | grep -q 'enabled' || sudo spctl --global-enable 2>/dev/null || sudo spctl --master-enable || true
-          echo "gatekeeper now: $(spctl --status 2>&1)" | tee -a "$OUT/gatekeeper.txt"
-          Q="0083;$(printf '%x' "$(date +%s)");Safari;$(uuidgen)"
-          echo "Q=$Q" >> "$GITHUB_ENV"
-          xattr -w com.apple.quarantine "$Q" "$DMG"
-          xattr -l "$DMG"
-
-      - name: Install like a drag from the dmg to Applications
-        run: |
-          set -euo pipefail
-          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mnt" >/dev/null
-          APP_SRC="$(ls -d "$RUNNER_TEMP"/mnt/*.app | head -1)"
-          echo "on the mounted dmg: $(xattr -p com.apple.quarantine "$APP_SRC" 2>/dev/null || echo 'no quarantine flag')"
-          ditto "$APP_SRC" "/Applications/$(basename "$APP_SRC")"
-          hdiutil detach "$RUNNER_TEMP/mnt" >/dev/null
-          APP="/Applications/$(basename "$APP_SRC")"
-          # Finder gives every copied item the image's quarantine flag; ditto keeps what the
-          # volume reports, so make sure the copy matches what the tester got
-          find "$APP" -exec xattr -w com.apple.quarantine "$Q" {} + 2>/dev/null || true
-          echo "copied app: $(xattr -p com.apple.quarantine "$APP")"
-          echo "a runtime file: $(xattr -p com.apple.quarantine "$APP/Contents/Resources/python/bin/python3.12" 2>/dev/null || echo none)"
-          {
-            echo "APP=$APP"
-            echo "EXE=$APP/Contents/MacOS/$(defaults read "$APP/Contents/Info" CFBundleExecutable)"
-            echo "DATA=$HOME/Library/Application Support/Scribe"
-          } >> "$GITHUB_ENV"
-          codesign -dv "$APP" 2>&1 | grep -E 'Identifier|Signature|TeamIdentifier' || true
-          spctl -a -vv -t exec "$APP" 2>&1 | tee "$OUT/spctl.txt" || true
-
-      - name: A meeting app in Applications (Scribe reads its icon at launch)
-        if: always()
-        run: |
-          # Scribe's Settings shows installed meeting apps' icons (src/app_icons.js, app.getFileIcon);
-          # a runner has none, so the lookup never ran here. A real bundle under Zoom's name.
           sudo cp -R /System/Applications/Calculator.app /Applications/zoom.us.app
-          ls -d /Applications/zoom.us.app
-
-      - name: 'Launch 1: open it, quarantined (like Launchpad)'
-        if: always()
-        timeout-minutes: 6
-        run: bash .github/mac-install/launch.sh quarantined-open open
-
-      - name: 'Launch 2: after Open Anyway, still quarantined'
-        if: always()
-        timeout-minutes: 6
+          cd .github/mac-icon-probe
+          echo '{"name":"probe","main":"main.js"}' > package.json
+          npm install --no-save --no-audit --no-fund electron@43.8.3 >/dev/null
+      - name: Old way (app.getFileIcon)
+        continue-on-error: true
         run: |
-          # Done, then System Settings > Privacy & Security > Open Anyway: macOS keeps the quarantine
-          # flag and sets its "user approved" bit (0x40), so the next open goes through. The app
-          # was never moved by Finder, so it still runs from a translocated copy.
-          APPROVED="00c3;${Q#*;}"
-          find "$APP" -exec xattr -w com.apple.quarantine "$APPROVED" {} + 2>/dev/null || true
-          echo "quarantine now: $(xattr -p com.apple.quarantine "$APP")"
-          bash .github/mac-install/launch.sh quarantined-approved open
-
-      - name: 'Launch 3: quarantine removed (what fixed it for the tester)'
-        if: always()
-        timeout-minutes: 6
+          cd .github/mac-icon-probe
+          set +e
+          MODE=old ./node_modules/.bin/electron . 2>&1 | grep -v -i 'gpu\|dbus' | tail -5
+          code=${PIPESTATUS[0]}
+          echo "old: exit $code" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $code
+      - name: New way (sips)
         run: |
-          xattr -dr com.apple.quarantine "$APP"
-          bash .github/mac-install/launch.sh unquarantined open
-
-      - name: Summary
+          cd .github/mac-icon-probe
+          set +e
+          OUTPNG="$RUNNER_TEMP/zoom.png" MODE=new ./node_modules/.bin/electron . 2>&1 | grep -v -i 'gpu\|dbus' | tail -5
+          code=${PIPESTATUS[0]}
+          file "$RUNNER_TEMP/zoom.png"
+          echo "new: exit $code, $(file -b "$RUNNER_TEMP/zoom.png")" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $code
+      - name: Crash reports
         if: always()
-        run: |
-          {
-            echo "### ${{ matrix.os }}"
-            echo '```'
-            cat "$OUT/gatekeeper.txt" "$OUT/spctl.txt" 2>/dev/null
-            for d in "$OUT"/*/; do [ -f "$d/result.txt" ] && { echo "--- $(basename "$d")"; cat "$d/result.txt"; }; done
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: macOS crash reports
-        if: always()
-        run: |
-          mkdir -p "$OUT/crashes"
-          cp ~/Library/Logs/DiagnosticReports/*Scribe* "$OUT/crashes/" 2>/dev/null || true
-          sudo cp /Library/Logs/DiagnosticReports/*Scribe* "$OUT/crashes/" 2>/dev/null || true
-          sudo chmod -R a+r "$OUT/crashes"
-          ls -la "$OUT/crashes" | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Keep the results
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: mac-install-${{ matrix.os }}-${{ github.run_id }}
-          path: ${{ github.workspace }}/out
-          retention-days: 7
-          if-no-files-found: warn
+        run: ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i electron | tee -a "$GITHUB_STEP_SUMMARY" || true
