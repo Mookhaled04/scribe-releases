@@ -1,7 +1,7 @@
 # Transcribe probe: builds Scribe's language-probe transcribe library for Windows, Linux and the
 # Mac, checks it on real audio and (when "publish" is ticked) puts it on a release of this repo.
 #
-# transcribe-cpp-native 0.5.2 on PyPI cannot tell which language a line is in. The source repo's
+# transcribe-cpp-native on PyPI (the version probe.json's native_version names) cannot tell which language a line is in. The source repo's
 # packaging/transcribe-probe/probe.patch adds that to upstream transcribe.cpp v0.5.2 (MIT): with
 # language="auto" Cohere scores its own language token first. Only the transcribe library changes;
 # the ggml libraries and backend modules stay the PyPI wheel's own, so each lane builds just the
@@ -95,12 +95,14 @@ jobs:
           git -C upstream fetch -q --depth 1 "$url" "$commit"
           git -C upstream checkout -q FETCH_HEAD
           test "$(git -C upstream rev-parse HEAD)" = "$commit"
-          git -C upstream apply --check "$PWD/$probe/probe.patch"
-          git -C upstream apply "$PWD/$probe/probe.patch"
-          if [ -f "$PWD/$probe/cohere-safe-pack.patch" ]; then
-            git -C upstream apply --check "$PWD/$probe/cohere-safe-pack.patch"
-            git -C upstream apply "$PWD/$probe/cohere-safe-pack.patch"
-          fi
+          # every patch probe.json lists, in its order (0.6.0 adds cohere-v2-latin-push.patch)
+          python -c "import json,sys; print('\n'.join(json.load(open(sys.argv[1]))['patches']))" "$probe/probe.json" | tr -d '\r' > patches.txt
+          test -s patches.txt
+          while read -r patch; do
+            echo "applying $patch"
+            git -C upstream apply --check "$PWD/$probe/$patch"
+            git -C upstream apply "$PWD/$probe/$patch"
+          done < patches.txt
           git -C upstream diff --stat
 
       - name: Build (Windows)
@@ -162,8 +164,11 @@ jobs:
           set -euo pipefail
           python -m venv venv
           if [ "$RUNNER_OS" = Windows ]; then py=venv/Scripts/python; else py=venv/bin/python; fi
+          # the stock wheel of the version probe.json pins (native_version)
+          ver=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['native_version'])" source/packaging/transcribe-probe/probe.json | tr -d '\r')
+          echo "stock wheel: transcribe-cpp-native $ver"
           "$py" -m pip install --disable-pip-version-check -q --only-binary=:all: \
-            transcribe-cpp==0.5.2 transcribe-cpp-native==0.5.2 numpy==2.2.6
+            "transcribe-cpp==$ver" "transcribe-cpp-native==$ver" numpy==2.2.6
           site=$("$py" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])' | tr -d '\r')
           echo "PY=$py" >> "$GITHUB_ENV"
           echo "SITE=$site" >> "$GITHUB_ENV"
@@ -264,5 +269,5 @@ jobs:
           fi
           gh release create "$tag" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Transcribe probe library ($tag)" \
-            --notes "transcribe.cpp v0.5.2 plus Scribe's language probe + Cohere Safe Pack (packaging/transcribe-probe/probe.patch and cohere-safe-pack.patch in the source repo), built by run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. Used inside Scribe's own builds; not an app release." \
+            --notes "transcribe.cpp $(python3 -c "import json; print(json.load(open('source/packaging/transcribe-probe/probe.json'))['upstream_tag'])") plus Scribe's patches ($(python3 -c "import json; print(', '.join(json.load(open('source/packaging/transcribe-probe/probe.json'))['patches']))") in the source repo's packaging/transcribe-probe), built by run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. Used inside Scribe's own builds; not an app release." \
             out/win_amd64-* out/linux_x86_64-* out/macos_arm64-* out/SHA256SUMS.txt
