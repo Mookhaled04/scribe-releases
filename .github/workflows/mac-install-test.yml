@@ -83,6 +83,14 @@ jobs:
           codesign -dv "$APP" 2>&1 | grep -E 'Identifier|Signature|TeamIdentifier' || true
           spctl -a -vv -t exec "$APP" 2>&1 | tee "$OUT/spctl.txt" || true
 
+      - name: A meeting app in Applications (Scribe reads its icon at launch)
+        if: always()
+        run: |
+          # Scribe's Settings shows installed meeting apps' icons (src/app_icons.js, app.getFileIcon);
+          # a runner has none, so the lookup never ran here. A real bundle under Zoom's name.
+          sudo cp -R /System/Applications/Calculator.app /Applications/zoom.us.app
+          ls -d /Applications/zoom.us.app
+
       - name: 'Launch 1: open it, quarantined (like Launchpad)'
         if: always()
         timeout-minutes: 6
@@ -117,6 +125,15 @@ jobs:
             for d in "$OUT"/*/; do [ -f "$d/result.txt" ] && { echo "--- $(basename "$d")"; cat "$d/result.txt"; }; done
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: macOS crash reports
+        if: always()
+        run: |
+          mkdir -p "$OUT/crashes"
+          cp ~/Library/Logs/DiagnosticReports/*Scribe* "$OUT/crashes/" 2>/dev/null || true
+          sudo cp /Library/Logs/DiagnosticReports/*Scribe* "$OUT/crashes/" 2>/dev/null || true
+          sudo chmod -R a+r "$OUT/crashes"
+          ls -la "$OUT/crashes" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the results
         if: always()
