@@ -213,7 +213,7 @@ permissions)
 realcall)
   # The test call played into the virtual microphone (BlackHole 2ch: your side) and the speakers
   # (BlackHole 16ch: the other side), recorded the real way: Start meeting, End meeting.
-  before="$(transcripts)"
+  touch "$OUT/realcall.start"
   overlay; shot 70-real-call-before
   press 'Start meeting' 60 realcall-start || exit 1
   optional 'I understand, start' 8
@@ -227,9 +227,29 @@ realcall)
   wait $p1 $p2
   sleep 6; shot 72-real-call-played
   press 'End meeting' 20 realcall-end-1; sleep 1; press 'End meeting' 5 realcall-end-2
-  for i in $(seq 1 120); do [ "$(transcripts)" -gt "$before" ] && break; sleep 5; done
-  [ "$(transcripts)" -gt "$before" ] || { log 'FAILED: no transcript from the real-audio call'; shot fail-realcall; exit 1; }
+  # the call's own folder (Scribe may add it to an open meeting as a part): the newest made since start
+  M=""
+  for i in $(seq 1 120); do
+    M="$(find "$DATA/meetings" -mindepth 1 -maxdepth 1 -type d -newer "$OUT/realcall.start" 2>/dev/null | sort | tail -1)"
+    [ -n "$M" ] && [ -s "$M/outputs/transcript.md" ] && break; sleep 5
+  done
+  log "real call folder: ${M:-none}; transcript lines: $(grep -c '^\*\*' "$M/outputs/transcript.md" 2>/dev/null || echo 0)"
+  # what each side captured, as a person would check by listening: length and loudness of mic and system
+  mkdir -p "$OUT/realcall-audio"
+  if [ -n "$M" ]; then
+    find "$M/audio" -type f -size -60M -exec cp {} "$OUT/realcall-audio/" \; 2>/dev/null
+    cp -R "$M/logs" "$OUT/realcall-audio/" 2>/dev/null
+    for f in "$OUT"/realcall-audio/*; do
+      case "$f" in *.wav|*.flac|*.ogg|*.m4a|*.caf) log "audio $(basename "$f"): $(sox "$f" -n stat 2>&1 | grep -E 'Length|RMS +amplitude|Maximum amplitude' | tr -s ' ' | tr '\n' ';')";; esac
+    done
+  fi
+  [ -n "$M" ] && [ -s "$M/outputs/transcript.md" ] || { log 'FAILED: no transcript from the real-audio call'; shot fail-realcall; exit 1; }
+  cp "$M/outputs/transcript.md" "$OUT/transcript-realcall.md"
+  sides=0
+  grep -q '\*\* Call:\*\*\|\] Call:' "$M/outputs/transcript.md" || { log 'FAILED: nothing from the other side (system audio) in the transcript'; sides=1; }
+  grep -q '\] You:' "$M/outputs/transcript.md" || { log 'FAILED: nothing from your side (microphone) in the transcript'; sides=1; }
   sleep 4; shot 73-real-call-done
+  [ "$sides" = 0 ] || exit 1
   log 'REAL AUDIO CALL FINISHED'
   ;;
 detect)

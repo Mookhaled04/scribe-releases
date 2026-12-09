@@ -25,6 +25,8 @@ grant() {
 }
 grant "$HOME/Library/Application Support/com.apple.TCC/TCC.db" kTCCServiceMicrophone
 grant "/Library/Application Support/com.apple.TCC/TCC.db" kTCCServiceScreenCapture
+# System Settings > Privacy & Security > System Audio Recording: the other side of a call (Core Audio tap)
+grant "$HOME/Library/Application Support/com.apple.TCC/TCC.db" kTCCServiceAudioCapture
 # the permission daemons read the database again when they start
 killall tccd 2> /dev/null; sudo killall tccd 2> /dev/null
 sleep 2
