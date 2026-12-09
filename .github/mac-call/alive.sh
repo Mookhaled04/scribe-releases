@@ -6,12 +6,27 @@ set -u
 mkdir -p "$OUT/crashes"
 bad=0
 running() { ps -axo command | grep -F "$EXE" | grep -v -e grep -e '--type=' > /dev/null; }
+# crash reports (.ips, .crash) written since install. Resource notes (.diag: "disk writes", CPU use)
+# are not crashes: the test's own Python wrote one and failed a run that was fine.
+reports() {
+  find "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports -maxdepth 1 -type f \
+    \( -name '*.ips' -o -name '*.crash' \) -newer "$RUNNER_TEMP/installed.marker" 2>/dev/null
+}
+# ... of a process run from Scribe.app or Scribe's data folder (its engine)
+ours() {
+  local f
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if { cat "$f" 2>/dev/null || sudo cat "$f" 2>/dev/null; } | grep -q -F -e '/Scribe.app/' -e 'Application Support/Scribe'; then
+      echo "$f"
+    fi
+  done
+}
 # macOS writes a crash report a few seconds after the process dies: wait for it
 if ! running; then for i in $(seq 1 20); do
-  find "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports -maxdepth 1 -type f -newer "$RUNNER_TEMP/installed.marker" 2>/dev/null | grep -q -i scribe && break; sleep 1
+  [ -n "$(reports | ours)" ] && break; sleep 1
 done; fi
-new="$(find "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports -maxdepth 1 -type f \
-  -newer "$RUNNER_TEMP/installed.marker" 2>/dev/null | grep -i -E 'scribe|electron|python|transcrib' || true)"
+new="$(reports | ours)"
 if [ -n "$new" ]; then
   echo "::error::crash report after $1:"
   while IFS= read -r f; do
