@@ -62,10 +62,20 @@ onboarding)
   waitfor 'Sign in' 90 welcome || exit 1
   shot 01-welcome
   press 'Sign in' 10 sign-in || exit 1
-  # the test sign-in answers in the browser; close it so Scribe is in front again
-  sleep 8; osascript -e 'quit app "Safari"' 2>/dev/null; sleep 2; open "$APP"
+  # the test sign-in answers in the browser. Safari's first launch on a fresh Mac can take longer
+  # than a fixed wait (it was closed too early once and sign-in never finished): wait for Scribe to
+  # leave the sign-in screen, and press Open it again if the browser stalls, as a person would
+  signed=0
+  for try in 1 2 3; do
+    if "$DESK" has 'Download and continue*' 60 > /dev/null 2>&1; then signed=1; break; fi
+    log "sign-in not finished after try $try"; shot "sign-in-wait-$try"
+    osascript -e 'quit app "Safari"' 2>/dev/null; sleep 2; open "$APP"; sleep 2
+    "$DESK" has 'Download and continue*' 5 > /dev/null 2>&1 && { signed=1; break; }
+    optional 'Open it again' 10
+  done
+  osascript -e 'quit app "Safari"' 2>/dev/null; sleep 2; open "$APP"
   # First Light since 0.4.0: one setup step (speech files and mic), then Ready
-  waitfor 'Download and continue*' 120 first-light || exit 1
+  waitfor 'Download and continue*' 30 first-light || exit 1
   shot 02-first-light
   # no microphone on the runner: the check reports what it found, and the step goes on without it
   optional 'Listen' 10
