@@ -47,7 +47,9 @@ func frame(_ el: AXUIElement) -> CGRect? {
 
 var roles: [String: Int] = [:]
 
-struct Item { let role: String; let label: String; let rect: CGRect; let enabled: Bool }
+struct Item { let role: String; let label: String; let rect: CGRect; let enabled: Bool
+  var window: AXUIElement? = nil
+}
 
 // Scribe's main process: the one that owns windows. Electron builds its page tree for
 // Accessibility only when asked (AXManualAccessibility), so ask first.
@@ -73,6 +75,7 @@ func appElements() -> [AXUIElement] {
 func collect() -> [Item] {
   var out: [Item] = []
   var seen = 0
+  var win: AXUIElement? = nil
   func walk(_ el: AXUIElement, _ depth: Int) {
     seen += 1
     if depth > 60 || seen > 20000 { return }
@@ -82,12 +85,12 @@ func collect() -> [Item] {
       .first { !$0.isEmpty } ?? ""
     if !label.isEmpty, let r = frame(el), r.width > 0, r.height > 0 {
       let enabled = (attr(el, kAXEnabledAttribute) as? Bool) ?? true
-      out.append(Item(role: role, label: label, rect: r, enabled: enabled))
+      out.append(Item(role: role, label: label, rect: r, enabled: enabled, window: win))
     }
     if let kids = attr(el, kAXChildrenAttribute) as? [AXUIElement] { for k in kids { walk(k, depth + 1) } }
   }
   for app in appElements() {
-    if let wins = attr(app, kAXWindowsAttribute) as? [AXUIElement] { for w in wins { walk(w, 0) } }
+    if let wins = attr(app, kAXWindowsAttribute) as? [AXUIElement] { for w in wins { win = w; walk(w, 0) } }
   }
   return out
 }
@@ -165,6 +168,14 @@ case "has":
 case "press":
   guard let f = find(args[2], buttonsOnly: true, seconds: args.count > 3 ? Double(args[3])! : 10) else {
     print("no button: \(args[2])"); exit(1)
+  }
+  // a click into a window that is not in front only brings it forward on macOS (the first click is
+  // not delivered: Settings in the Space did nothing while the overlay had focus). Bring the
+  // button's window forward first, as a person's first click would.
+  if !systemWide, let w = f.window, (attr(w, kAXMainAttribute) as? Bool) != true {
+    AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+    AXUIElementSetAttributeValue(w, kAXMainAttribute as CFString, kCFBooleanTrue)
+    usleep(400_000)
   }
   click(CGPoint(x: f.rect.midX, y: f.rect.midY))
   print("pressed \(f.role) \"\(f.label)\" at \(Int(f.rect.midX)),\(Int(f.rect.midY))")
