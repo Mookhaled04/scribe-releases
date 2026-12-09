@@ -3,7 +3,7 @@
 # other Mac jobs only ever see the clean case. A tester on a real Mac (2026-12-01) got "failed
 # integrity check" until they removed the quarantine flag by hand; this reproduces that.
 #
-# For each macOS version it records: Gatekeeper's verdict, where the app really ran from (App
+# The screen is recorded as a video (install.mp4). For each macOS version it records: Gatekeeper's verdict, where the app really ran from (App
 # Translocation), every runtime file whose metadata moved while the app started, Scribe's
 # ENGINE_INTEGRITY log line, screenshots, then the same with the quarantine flag removed.
 #
@@ -35,7 +35,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          sparse-checkout: .github/mac-install
+          sparse-checkout: |
+            .github/mac-install
+            .github/mac-call
 
       - name: Download the release dmg
         env:
@@ -85,6 +87,12 @@ jobs:
           codesign -dv "$APP" 2>&1 | grep -E 'Identifier|Signature|TeamIdentifier' || true
           spctl -a -vv -t exec "$APP" 2>&1 | tee "$OUT/spctl.txt" || true
 
+      - name: Record the screen (smooth video)
+        if: always()
+        run: |
+          nohup bash .github/mac-call/record.sh "$RUNNER_TEMP/video" > /dev/null 2>&1 &
+          sleep 6; echo "recording with: $(cat "$RUNNER_TEMP/video/method" 2>/dev/null)" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: 'Launch 1: open it, quarantined (like Launchpad)'
         if: always()
         timeout-minutes: 6
@@ -119,6 +127,10 @@ jobs:
             for d in "$OUT"/*/; do [ -f "$d/result.txt" ] && { echo "--- $(basename "$d")"; cat "$d/result.txt"; }; done
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop recording, make the video
+        if: always()
+        run: bash .github/mac-call/record_finish.sh "$RUNNER_TEMP/video" "$OUT/install.mp4" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the results
         if: always()

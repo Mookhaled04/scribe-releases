@@ -334,18 +334,7 @@ jobs:
       - name: Stop filming, make the video, collect logs
         if: always()
         run: |
-          V="$RUNNER_TEMP/video"; touch "$V/stop"
-          for i in $(seq 1 30); do pgrep -f 'screencapture -v|ffmpeg -hide_banner' > /dev/null || break; sleep 1; done
-          command -v ffmpeg >/dev/null || brew install -q ffmpeg >/dev/null
-          if ls "$V"/part-*.mov > /dev/null 2>&1; then
-            for f in "$V"/part-*.mov; do echo "file '$f'"; done > "$V/list.txt"
-            # one file, the recorder's own frames re-encoded once to a shareable size
-            ffmpeg -loglevel error -y -f concat -safe 0 -i "$V/list.txt" -vf "scale='min(1920,iw)':-2,format=yuv420p"               -c:v h264_videotoolbox -b:v 5M -movflags +faststart "$OUT/real-app.mp4"               || ffmpeg -loglevel error -y -f concat -safe 0 -i "$V/list.txt" -vf "scale='min(1920,iw)':-2,format=yuv420p"                 -c:v libx264 -preset veryfast -crf 24 -movflags +faststart "$OUT/real-app.mp4"
-          elif ls "$V"/*.jpg > /dev/null 2>&1; then
-            ffmpeg -loglevel error -y -framerate 2 -i "$V/%05d.jpg" -vf "scale=1280:-2,format=yuv420p" -c:v libx264 -crf 24 "$OUT/real-app.mp4"
-          fi
-          ls -la "$OUT/real-app.mp4" 2>/dev/null; ffprobe -v error -show_entries stream=width,height,avg_frame_rate -show_entries format=duration -of compact "$OUT/real-app.mp4" 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY"
-          cp "$V"/*.log "$OUT/" 2>/dev/null || true
+          bash tools/.github/mac-call/record_finish.sh "$RUNNER_TEMP/video" "$OUT/real-app.mp4" | tee -a "$GITHUB_STEP_SUMMARY"
           mkdir -p "$OUT/app-data"
           (cd "$DATA" 2>/dev/null && find . -type f \( -name '*.log' -o -name '*.json' -o -name '*.txt' -o -name '*.md' \) -size -5M ! -path './models/*' -print0 | xargs -0 -I{} rsync -R {} "$OUT/app-data/") || true
           bash tools/.github/mac-call/alive.sh 'the whole run' > /dev/null 2>&1 || true

@@ -141,6 +141,12 @@ jobs:
       - name: 'Grant A the microphone and screen recording (macOS permission database)'
         run: bash .github/mac-update/grant_tcc.sh "$DR_A" | tee "$OUT/tcc.txt"
 
+      - name: Record the screen (smooth video)
+        if: always()
+        run: |
+          nohup bash .github/mac-call/record.sh "$RUNNER_TEMP/video" > /dev/null 2>&1 &
+          sleep 6; echo "recording with: $(cat "$RUNNER_TEMP/video/method" 2>/dev/null)" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: 'Check 3: A finds, downloads and installs to_tag from GitHub'
         timeout-minutes: 20
         run: |
@@ -231,6 +237,10 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           mkdir -p "$OUT/app-logs"; cp "$DATA"/logs/*.log "$DATA"/logs/*.jsonl "$OUT/app-logs/" 2>/dev/null || true
+
+      - name: Stop recording, make the video
+        if: always()
+        run: bash .github/mac-call/record_finish.sh "$RUNNER_TEMP/video" "$OUT/update.mp4" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the results
         if: always()
