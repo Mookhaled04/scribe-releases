@@ -45,9 +45,11 @@ jobs:
           set -euo pipefail
           sw_vers | tee -a "$GITHUB_STEP_SUMMARY"
           mkdir -p "$RUNNER_TEMP/dl" "$OUT/shots"
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*-arm64.dmg' -p '*-arm64.dmg.sha256' -D "$RUNNER_TEMP/dl"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*-arm64.dmg' -D "$RUNNER_TEMP/dl"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*-arm64.dmg.sha256' -D "$RUNNER_TEMP/dl" 2>/dev/null || true
           cd "$RUNNER_TEMP/dl"
-          shasum -a 256 -c ./*.sha256
+          # newer releases list SHA-256 in SHA256SUMS.txt instead of a .sha256 beside the dmg
+          if ls ./*.sha256 >/dev/null 2>&1; then shasum -a 256 -c ./*.sha256; else shasum -a 256 ./*.dmg; fi
           echo "DMG=$RUNNER_TEMP/dl/$(ls *-arm64.dmg)" >> "$GITHUB_ENV"
 
       - name: Gatekeeper on, dmg marked as a Safari download

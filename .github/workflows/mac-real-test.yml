@@ -1,0 +1,279 @@
+# The installed Mac app used the way a person uses it, on macOS 26 and 27, before a release goes
+# public. Nothing here calls Scribe's code directly: the tests press its real buttons (found by their
+# Accessibility labels) and read what its windows show.
+#
+# Zoom, Teams, Slack and Discord are installed first (copies of a system app under their names):
+# 0.5.0-daybreak.1 quit 1.5 s after launch on any Mac with one of them, and every earlier Mac test
+# ran on runners with none. After each test, alive.sh fails the run if Scribe is not running or
+# macOS wrote a crash report for it.
+#
+#   1 onboarding  sign in (local test cloud), First Light, the practice call, the speech files
+#                 downloaded with the app's own button
+#   2 call        Start meeting in the overlay with a recorded two-person call; transcript vs script
+#   3 settings    every Settings page, Recording > Detect meeting calls included
+#   4 model       Settings > Transcript > Speech model: switch to the other model (Nano or Standard),
+#                 downloaded from the menu, the top bar pill says ready
+#   5 call again  with that model; transcript vs script
+#   6 relaunch    quit, open again, the Space comes back
+#
+# The dmg comes from a mac-build run (from_run) or a release, a draft included (tag).
+# Run: gh workflow run mac-real-test.yml -R Mookhaled04/scribe-releases -f ref=main -f from_run=<id>
+#      gh workflow run mac-real-test.yml -R Mookhaled04/scribe-releases -f ref=v0.5.0-daybreak.2 -f tag=v0.5.0-daybreak.2
+name: Mac real-app test
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Source ref the dmg was built from (the local test cloud comes from it)'
+        required: true
+        default: main
+      from_run:
+        description: 'mac-build run id whose dmg to test'
+        required: false
+        default: ''
+      tag:
+        description: 'Or: release tag whose dmg to test (a draft works)'
+        required: false
+        default: ''
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+      from_run:
+        type: string
+        required: false
+        default: ''
+      tag:
+        type: string
+        required: false
+        default: ''
+    secrets:
+      SOURCE_READ_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  real:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 110
+    env:
+      SHIM_PORT: '47811'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: tools
+          persist-credentials: false
+
+      # cloud/ only: the local test cloud's server code
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Mookhaled04/meet-scribe
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: src
+          sparse-checkout: cloud
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+
+      - name: The dmg (mac-build run)
+        if: inputs.from_run != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: meet-scribe-*-macos-arm64
+          path: ${{ runner.temp }}/dist
+          merge-multiple: true
+          run-id: ${{ inputs.from_run }}
+          github-token: ${{ github.token }}
+
+      - name: The dmg (release)
+        if: inputs.from_run == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [ -n "$TAG" ] || { echo '::error::give from_run or tag'; exit 1; }
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*-arm64.dmg' -D "$RUNNER_TEMP/dist"
+          ls -la "$RUNNER_TEMP/dist"
+
+      - name: Runner
+        run: |
+          sw_vers | tee -a "$GITHUB_STEP_SUMMARY"
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize | paste -sd ' ' -
+          df -h "$HOME" | tail -1
+
+      - name: Meeting apps in Applications (Zoom, Teams, Slack, Discord)
+        run: |
+          set -euo pipefail
+          for a in zoom.us 'Microsoft Teams' Slack Discord; do
+            sudo cp -R /System/Applications/Calculator.app "/Applications/$a.app"
+          done
+          ls -d /Applications/*.app | grep -E 'zoom|Teams|Slack|Discord'
+
+      - name: Install from the dmg
+        run: |
+          set -euo pipefail
+          DMG="$(ls "$RUNNER_TEMP"/dist/Meet-Scribe-*-arm64.dmg | head -1)"
+          echo "dmg: $(basename "$DMG")" | tee -a "$GITHUB_STEP_SUMMARY"
+          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mnt" >/dev/null
+          APP_SRC="$(ls -d "$RUNNER_TEMP"/mnt/*.app | head -1)"
+          ditto "$APP_SRC" "/Applications/$(basename "$APP_SRC")"
+          hdiutil detach "$RUNNER_TEMP/mnt" >/dev/null
+          APP="/Applications/$(basename "$APP_SRC")"
+          {
+            echo "APP=$APP"
+            echo "EXE=$APP/Contents/MacOS/$(defaults read "$APP/Contents/Info" CFBundleExecutable)"
+            echo "DATA=$HOME/Library/Application Support/Scribe"
+            echo "CALL_DIR=$RUNNER_TEMP/call"
+            echo "OUT=$RUNNER_TEMP/out"
+            echo "DESK=$RUNNER_TEMP/tools/desk"
+            echo "CLOUD_URL=http://127.0.0.1:$SHIM_PORT"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/out/shots" "$RUNNER_TEMP/tools"
+          sleep 1; touch "$RUNNER_TEMP/installed.marker"
+          defaults read "$APP/Contents/Info" CFBundleShortVersionString | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Desktop helper (find buttons by label, click, keys)
+        run: |
+          swiftc -O tools/.github/mac-call/desk.swift -o "$DESK"
+          "$DESK" trusted
+
+      - name: Local test cloud and test sign-in
+        run: |
+          set -euo pipefail
+          (cd src/cloud && npm ci --no-audit --no-fund >/dev/null)
+          mkdir -p "$RUNNER_TEMP/owner"
+          mkfifo "$RUNNER_TEMP/stack.in"
+          nohup sh -c "sleep 7200 > '$RUNNER_TEMP/stack.in'" >/dev/null 2>&1 &
+          GEMINI_API_KEY=ci-dummy-key-0000000000000000 OWNER_DIR="$RUNNER_TEMP/owner" \
+            nohup node src/cloud/dev/owner_stack.js < "$RUNNER_TEMP/stack.in" > "$RUNNER_TEMP/stack.out" 2> "$OUT/cloud.log" &
+          for i in $(seq 1 60); do grep -q '^SCRIBE_OWNER_READY ' "$RUNNER_TEMP/stack.out" 2>/dev/null && break; sleep 1; done
+          READY="$(grep '^SCRIBE_OWNER_READY ' "$RUNNER_TEMP/stack.out" | head -1 | cut -d' ' -f2-)"
+          [ -n "$READY" ] || { echo 'local cloud did not start'; cat "$OUT/cloud.log"; exit 1; }
+          TOKEN="$(node -e 'console.log(JSON.parse(process.argv[1]).token)' "$READY")"
+          URL="$(node -e 'console.log(JSON.parse(process.argv[1]).url)' "$READY")"
+          echo "::add-mask::$TOKEN"
+          SCRIBE_TEST_TOKEN="$TOKEN" nohup node tools/.github/mac-call/signin_shim.js "$SHIM_PORT" "$URL" > "$OUT/shim.log" 2>&1 &
+          for i in $(seq 1 20); do grep -q SHIM_READY "$OUT/shim.log" && break; sleep 0.5; done
+          cat "$OUT/shim.log"
+
+      - name: The test call audio (the runner's Python, never the app's)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q numpy soundfile
+          "$RUNNER_TEMP/venv/bin/python" tools/.github/mac-call/make_call.py "$CALL_DIR" | tee "$OUT/call.json"
+          cp "$CALL_DIR/script.txt" "$OUT/"
+          cat > "$RUNNER_TEMP/check.sh" <<'SH'
+          #!/bin/bash
+          # check.sh <name>: the newest call's transcript against the script (WER at most 0.25)
+          T="$(ls -t "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | head -1)"
+          [ -n "$T" ] || { echo "::error::$1: no transcript"; exit 1; }
+          echo "transcript: $T"; cp "$T" "$OUT/transcript-$1.txt"; cat "$T"; echo
+          "$RUNNER_TEMP/venv/bin/python" tools/.github/mac-call/check_transcript.py "$OUT/script.txt" "$T" 0.25 | tee "$OUT/wer-$1.txt"
+          exit "${PIPESTATUS[0]}"
+          SH
+          chmod +x "$RUNNER_TEMP/check.sh"
+
+      - name: Film the screen
+        run: |
+          mkdir -p "$RUNNER_TEMP/frames"
+          cat > "$RUNNER_TEMP/film.sh" <<'SH'
+          #!/bin/bash
+          n=0
+          while [ ! -f "$1/stop" ]; do
+            screencapture -x -t jpg "$1/$(printf '%05d' $n).jpg" 2>/dev/null && n=$((n + 1))
+            sleep 0.6
+          done
+          SH
+          chmod +x "$RUNNER_TEMP/film.sh"
+          nohup "$RUNNER_TEMP/film.sh" "$RUNNER_TEMP/frames" > /dev/null 2>&1 &
+
+      - name: Open Scribe
+        run: |
+          SCRIBE_CLOUD_URL="$CLOUD_URL" SCRIBE_REPLAY_DIR="$CALL_DIR" nohup "$EXE" --force-renderer-accessibility > "$OUT/app.stdout.txt" 2>&1 &
+          sleep 20
+          bash tools/.github/mac-call/alive.sh 'launch (meeting apps installed)'
+
+      - name: '1 Onboarding: sign in, First Light, speech files'
+        id: onboarding
+        run: bash tools/.github/mac-call/ui_test.sh onboarding && bash tools/.github/mac-call/alive.sh onboarding
+
+      - name: '2 A call from the overlay'
+        id: call1
+        if: always() && steps.onboarding.outcome == 'success'
+        run: bash tools/.github/mac-call/ui_test.sh call && bash tools/.github/mac-call/alive.sh 'the first call' && "$RUNNER_TEMP/check.sh" call1
+
+      - name: '3 Every Settings page'
+        id: settings
+        if: always() && steps.onboarding.outcome == 'success'
+        run: bash tools/.github/mac-call/ui_test.sh settings && bash tools/.github/mac-call/alive.sh settings
+
+      - name: '4 Switch the speech model (download from the menu)'
+        id: model
+        if: always() && steps.onboarding.outcome == 'success'
+        run: bash tools/.github/mac-call/ui_test.sh model && bash tools/.github/mac-call/alive.sh 'the model switch'
+
+      - name: '5 A call with the other model'
+        id: call2
+        if: always() && steps.model.outcome == 'success'
+        run: bash tools/.github/mac-call/ui_test.sh call && bash tools/.github/mac-call/alive.sh 'the second call' && "$RUNNER_TEMP/check.sh" call2
+
+      - name: '6 Quit and open again'
+        id: relaunch
+        if: always() && steps.onboarding.outcome == 'success'
+        run: bash tools/.github/mac-call/ui_test.sh relaunch && sleep 20 && bash tools/.github/mac-call/alive.sh relaunch
+
+      - name: Scribe.app is unchanged since install
+        if: always()
+        run: |
+          changed="$(find "$APP" -newer "$RUNNER_TEMP/installed.marker" \( -type f -o -type d \) | head -20)"
+          if [ -n "$changed" ]; then echo "::error::files inside Scribe.app changed:"; echo "$changed"; exit 1; fi
+          echo 'no file inside Scribe.app changed since install'
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### ${{ matrix.os }}"
+            echo "| test | result |"; echo "|---|---|"
+            echo "| onboarding | ${{ steps.onboarding.outcome }} |"
+            echo "| call | ${{ steps.call1.outcome }} |"
+            echo "| settings | ${{ steps.settings.outcome }} |"
+            echo "| model switch to $(cat "$OUT/model-wanted.txt" 2>/dev/null) | ${{ steps.model.outcome }} |"
+            echo "| call, other model | ${{ steps.call2.outcome }} |"
+            echo "| relaunch | ${{ steps.relaunch.outcome }} |"
+            for f in "$OUT"/wer-*.txt; do [ -f "$f" ] && echo "" && echo "$(basename "$f"): $(tail -1 "$f")"; done
+            ls "$OUT/crashes" 2>/dev/null | sed 's/^/crash report: /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop filming, make the video, collect logs
+        if: always()
+        run: |
+          touch "$RUNNER_TEMP/frames/stop"; sleep 2
+          command -v ffmpeg >/dev/null || brew install -q ffmpeg >/dev/null
+          ffmpeg -loglevel error -y -framerate 8 -i "$RUNNER_TEMP/frames/%05d.jpg" \
+            -vf "scale=1024:-2,format=yuv420p" -c:v libx264 -crf 26 -movflags +faststart "$OUT/real-app.mp4" || true
+          mkdir -p "$OUT/app-data"
+          (cd "$DATA" 2>/dev/null && find . -type f \( -name '*.log' -o -name '*.json' -o -name '*.txt' -o -name '*.md' \) -size -5M ! -path './models/*' -print0 | xargs -0 -I{} rsync -R {} "$OUT/app-data/") || true
+          bash tools/.github/mac-call/alive.sh 'the whole run' > /dev/null 2>&1 || true
+          pkill -f "$APP" || true
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mac-real-${{ matrix.os }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/out
+          retention-days: 14
