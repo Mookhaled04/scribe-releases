@@ -261,6 +261,7 @@ realcall)
   wait $p1 $p2
   sleep 6; shot 72-real-call-played
   press 'End meeting' 20 realcall-end-1; sleep 1; press 'End meeting' 5 realcall-end-2
+  call_s=$(( $(date +%s) - $(stat -f %m "$OUT/realcall.start") ))
   # the call's own folder (Scribe may add it to an open meeting as a part): the newest made since start
   M=""
   for i in $(seq 1 120); do
@@ -277,7 +278,18 @@ realcall)
       case "$f" in *.wav|*.flac|*.ogg|*.m4a|*.caf) log "audio $(basename "$f"): $(sox "$f" -n stat 2>&1 | grep -E 'Length|RMS +amplitude|Maximum amplitude' | tr -s ' ' | tr '\n' ';')";; esac
     done
   fi
+  # each side as long as the call: a stretched recording (8 times too long once) is wrong audio
+  stretched=0
+  for f in "$OUT"/realcall-audio/mic.wav "$OUT"/realcall-audio/system.wav; do
+    [ -f "$f" ] || continue
+    len=$(sox "$f" -n stat 2>&1 | awk '/Length \(seconds\)/{printf "%d", $3}')
+    log "$(basename "$f"): ${len:-?} s of audio for a ${call_s} s call"
+    if [ -n "$len" ] && { [ "$len" -gt $((call_s * 3 / 2 + 10)) ] || [ "$len" -lt $((call_s / 2)) ]; }; then
+      log "FAILED: $(basename "$f") is ${len} s long for a ${call_s} s call"; stretched=1
+    fi
+  done
   [ -n "$M" ] && [ -s "$M/outputs/transcript.md" ] || { log 'FAILED: no transcript from the real-audio call'; shot fail-realcall; exit 1; }
+  [ "$stretched" = 0 ] || { shot fail-realcall-length; exit 1; }
   cp "$M/outputs/transcript.md" "$OUT/transcript-realcall.md"
   sides=0
   grep -q '\*\* Call:\*\*\|\] Call:' "$M/outputs/transcript.md" || { log 'FAILED: nothing from the other side (system audio) in the transcript'; sides=1; }
