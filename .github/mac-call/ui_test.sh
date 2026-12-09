@@ -22,13 +22,18 @@ shot() {
   "$DESK" diag > "$OUT/tree/$1.diag.txt" 2>&1
   log "shot $1"
 }
+# after a miss: what Scribe had on screen instead, in the log (buttons first)
+onscreen() {
+  log "on screen instead:"
+  { grep -E '^AXButton|^AXMenuItem|^AXPopUpButton|^AXCheckBox|^AXRadioButton' "$OUT/tree/fail-$1.txt"; grep -v -E '^AXButton|^AXMenuItem|^AXPopUpButton|^AXCheckBox|^AXRadioButton' "$OUT/tree/fail-$1.txt"; } 2>/dev/null     | head -80 | sed 's/^/    /' | tee -a "$OUT/ui-$phase.log"
+}
 press() { # press <label> <seconds> <step name>
   if out="$("$DESK" press "$1" "$2")"; then log "$out"; return 0; fi
-  log "FAILED: no '$1' within $2 s ($3)"; shot "fail-$3"; return 1
+  log "FAILED: no '$1' within $2 s ($3)"; shot "fail-$3"; onscreen "$3"; return 1
 }
 waitfor() { # waitfor <label> <seconds> <step name>
   if out="$("$DESK" has "$1" "$2")"; then log "$out"; return 0; fi
-  log "FAILED: '$1' did not appear within $2 s ($3)"; shot "fail-$3"; return 1
+  log "FAILED: '$1' did not appear within $2 s ($3)"; shot "fail-$3"; onscreen "$3"; return 1
 }
 optional() { "$DESK" press "$1" "$2" > /dev/null 2>&1 && log "pressed optional '$1'"; return 0; }
 # a macOS permission prompt, if one comes up: keep a screenshot and its text, then press Allow (as a

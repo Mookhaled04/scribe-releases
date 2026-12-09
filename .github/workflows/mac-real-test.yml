@@ -248,30 +248,114 @@ jobs:
         id: onboarding
         run: bash tools/.github/mac-call/ui_test.sh onboarding && bash tools/.github/mac-call/alive.sh onboarding
 
+      - name: 'Live results after step 1'
+        if: always()
+        run: bash tools/.github/mac-call/live.sh 'step 1' '${{ steps.onboarding.outcome }}'
+
+      - name: 'Share live results (step 1)'
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: live-${{ matrix.os }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/live
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 3
+
       - name: '2 A call from the overlay'
         id: call1
         if: always() && steps.onboarding.outcome == 'success'
         run: bash tools/.github/mac-call/ui_test.sh call && bash tools/.github/mac-call/alive.sh 'the first call' && "$RUNNER_TEMP/check.sh" call1
+
+      - name: 'Live results after step 2'
+        if: always()
+        run: bash tools/.github/mac-call/live.sh 'step 2' '${{ steps.call1.outcome }}'
+
+      - name: 'Share live results (step 2)'
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: live-${{ matrix.os }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/live
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: '3 Every Settings page'
         id: settings
         if: always() && steps.onboarding.outcome == 'success'
         run: bash tools/.github/mac-call/ui_test.sh settings && bash tools/.github/mac-call/alive.sh settings
 
+      - name: 'Live results after step 3'
+        if: always()
+        run: bash tools/.github/mac-call/live.sh 'step 3' '${{ steps.settings.outcome }}'
+
+      - name: 'Share live results (step 3)'
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: live-${{ matrix.os }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/live
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 3
+
       - name: '4 Switch the speech model (download from the menu)'
         id: model
         if: always() && steps.onboarding.outcome == 'success'
         run: bash tools/.github/mac-call/ui_test.sh model && bash tools/.github/mac-call/alive.sh 'the model switch'
+
+      - name: 'Live results after step 4'
+        if: always()
+        run: bash tools/.github/mac-call/live.sh 'step 4' '${{ steps.model.outcome }}'
+
+      - name: 'Share live results (step 4)'
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: live-${{ matrix.os }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/live
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: '5 A call with the other model'
         id: call2
         if: always() && steps.model.outcome == 'success'
         run: bash tools/.github/mac-call/ui_test.sh call && bash tools/.github/mac-call/alive.sh 'the second call' && "$RUNNER_TEMP/check.sh" call2
 
+      - name: 'Live results after step 5'
+        if: always()
+        run: bash tools/.github/mac-call/live.sh 'step 5' '${{ steps.call2.outcome }}'
+
+      - name: 'Share live results (step 5)'
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: live-${{ matrix.os }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/live
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 3
+
       - name: '6 Quit and open again'
         id: relaunch
         if: always() && steps.onboarding.outcome == 'success'
         run: bash tools/.github/mac-call/ui_test.sh relaunch && sleep 20 && bash tools/.github/mac-call/alive.sh relaunch
+
+      - name: 'Live results after step 6'
+        if: always()
+        run: bash tools/.github/mac-call/live.sh 'step 6' '${{ steps.relaunch.outcome }}'
+
+      - name: 'Share live results (step 6)'
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: live-${{ matrix.os }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/live
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: '7 Hide from screen share'
         id: share
@@ -279,10 +363,38 @@ jobs:
         continue-on-error: true
         run: bash tools/.github/mac-call/ui_test.sh share; code=$?; bash tools/.github/mac-call/alive.sh 'the share check' && exit $code
 
+      - name: 'Live results after step 7'
+        if: always()
+        run: bash tools/.github/mac-call/live.sh 'step 7' '${{ steps.share.outcome }}'
+
+      - name: 'Share live results (step 7)'
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: live-${{ matrix.os }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/live
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 3
+
       - name: '8 First real recording: the permission prompts'
         id: permissions
         if: always() && steps.onboarding.outcome == 'success'
         run: bash tools/.github/mac-call/ui_test.sh permissions && sleep 5 && bash tools/.github/mac-call/alive.sh 'the first real recording'
+
+      - name: 'Live results after step 8'
+        if: always()
+        run: bash tools/.github/mac-call/live.sh 'step 8' '${{ steps.permissions.outcome }}'
+
+      - name: 'Share live results (step 8)'
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: live-${{ matrix.os }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/live
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: '9 A call through the virtual microphone and speakers'
         id: realcall
@@ -297,10 +409,38 @@ jobs:
           bash tools/.github/mac-call/alive.sh 'the real-audio call'
           "$RUNNER_TEMP/check.sh" realcall 0.35
 
+      - name: 'Live results after step 9'
+        if: always()
+        run: bash tools/.github/mac-call/live.sh 'step 9' '${{ steps.realcall.outcome }}'
+
+      - name: 'Share live results (step 9)'
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: live-${{ matrix.os }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/live
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 3
+
       - name: '10 Meeting detection: a Zoom call starts'
         id: detect
         if: always() && steps.onboarding.outcome == 'success'
         run: bash tools/.github/mac-call/ui_test.sh detect && bash tools/.github/mac-call/alive.sh 'meeting detection'
+
+      - name: 'Live results after step 10'
+        if: always()
+        run: bash tools/.github/mac-call/live.sh 'step 10' '${{ steps.detect.outcome }}'
+
+      - name: 'Share live results (step 10)'
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: live-${{ matrix.os }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/live
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: Scribe.app is unchanged since install
         if: always()
