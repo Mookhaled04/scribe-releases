@@ -130,6 +130,14 @@ model)
   shot 43-model-done
   if "$DESK" has 'Speech model download stopped' 2 > /dev/null; then log "FAILED: the $want download stopped"; exit 1; fi
   press Transcript 20 transcript-again; sleep 3; shot 44-model-in-place
+  # both models are on the computer now: neither row offers a download (its size) any more
+  press "$want" 20 reopen-model-menu || exit 1
+  sleep 2; shot 45-both-models
+  if grep -E '(Nano|Standard)' "$OUT/tree/45-both-models.txt" | grep -q -E '[0-9.]+ (GB|MB)'; then
+    log 'FAILED: a speech model still shows a download'; grep -E '(Nano|Standard)' "$OUT/tree/45-both-models.txt" | tee -a "$OUT/ui-$phase.log"; exit 1
+  fi
+  "$DESK" key 53; sleep 1
+  log 'BOTH SPEECH MODELS DOWNLOADED'
   log "MODEL SWITCHED TO $want"
   ;;
 relaunch)

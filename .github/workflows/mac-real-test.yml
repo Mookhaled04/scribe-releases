@@ -16,6 +16,10 @@
 #   5 call again  with that model; transcript vs script
 #   6 relaunch    quit, open again, the Space comes back
 #
+# Both speech models end up downloaded through the app: First Light fetches the recommended one,
+# test 4 the other, and test 4 ends by checking the menu shows both on the computer. The screen is
+# recorded as a real video (record.sh: macOS's own recorder), kept as real-app.mp4.
+#
 # The dmg comes from a mac-build run (from_run) or a release, a draft included (tag).
 # Run: gh workflow run mac-real-test.yml -R Mookhaled04/scribe-releases -f ref=main -f from_run=<id>
 #      gh workflow run mac-real-test.yml -R Mookhaled04/scribe-releases -f ref=v0.5.0-daybreak.2 -f tag=v0.5.0-daybreak.2
@@ -186,19 +190,10 @@ jobs:
           SH
           chmod +x "$RUNNER_TEMP/check.sh"
 
-      - name: Film the screen
+      - name: Record the screen (smooth video)
         run: |
-          mkdir -p "$RUNNER_TEMP/frames"
-          cat > "$RUNNER_TEMP/film.sh" <<'SH'
-          #!/bin/bash
-          n=0
-          while [ ! -f "$1/stop" ]; do
-            screencapture -x -t jpg "$1/$(printf '%05d' $n).jpg" 2>/dev/null && n=$((n + 1))
-            sleep 0.6
-          done
-          SH
-          chmod +x "$RUNNER_TEMP/film.sh"
-          nohup "$RUNNER_TEMP/film.sh" "$RUNNER_TEMP/frames" > /dev/null 2>&1 &
+          nohup bash tools/.github/mac-call/record.sh "$RUNNER_TEMP/video" > /dev/null 2>&1 &
+          sleep 6; echo "recording with: $(cat "$RUNNER_TEMP/video/method" 2>/dev/null)" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Open Scribe
         run: |
@@ -261,10 +256,18 @@ jobs:
       - name: Stop filming, make the video, collect logs
         if: always()
         run: |
-          touch "$RUNNER_TEMP/frames/stop"; sleep 2
+          V="$RUNNER_TEMP/video"; touch "$V/stop"
+          for i in $(seq 1 30); do pgrep -f 'screencapture -v|ffmpeg -hide_banner' > /dev/null || break; sleep 1; done
           command -v ffmpeg >/dev/null || brew install -q ffmpeg >/dev/null
-          ffmpeg -loglevel error -y -framerate 8 -i "$RUNNER_TEMP/frames/%05d.jpg" \
-            -vf "scale=1024:-2,format=yuv420p" -c:v libx264 -crf 26 -movflags +faststart "$OUT/real-app.mp4" || true
+          if ls "$V"/part-*.mov > /dev/null 2>&1; then
+            for f in "$V"/part-*.mov; do echo "file '$f'"; done > "$V/list.txt"
+            # one file, the recorder's own frames re-encoded once to a shareable size
+            ffmpeg -loglevel error -y -f concat -safe 0 -i "$V/list.txt" -vf "scale='min(1920,iw)':-2,format=yuv420p"               -c:v h264_videotoolbox -b:v 5M -movflags +faststart "$OUT/real-app.mp4"               || ffmpeg -loglevel error -y -f concat -safe 0 -i "$V/list.txt" -vf "scale='min(1920,iw)':-2,format=yuv420p"                 -c:v libx264 -preset veryfast -crf 24 -movflags +faststart "$OUT/real-app.mp4"
+          elif ls "$V"/*.jpg > /dev/null 2>&1; then
+            ffmpeg -loglevel error -y -framerate 2 -i "$V/%05d.jpg" -vf "scale=1280:-2,format=yuv420p" -c:v libx264 -crf 24 "$OUT/real-app.mp4"
+          fi
+          ls -la "$OUT/real-app.mp4" 2>/dev/null; ffprobe -v error -show_entries stream=width,height,avg_frame_rate -show_entries format=duration -of compact "$OUT/real-app.mp4" 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY"
+          cp "$V"/*.log "$OUT/" 2>/dev/null || true
           mkdir -p "$OUT/app-data"
           (cd "$DATA" 2>/dev/null && find . -type f \( -name '*.log' -o -name '*.json' -o -name '*.txt' -o -name '*.md' \) -size -5M ! -path './models/*' -print0 | xargs -0 -I{} rsync -R {} "$OUT/app-data/") || true
           bash tools/.github/mac-call/alive.sh 'the whole run' > /dev/null 2>&1 || true
