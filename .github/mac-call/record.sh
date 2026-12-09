@@ -1,6 +1,6 @@
 #!/bin/bash
 # Smooth screen video for the Mac UI tests: macOS's own recorder (screencapture -v, as Cmd+Shift+5,
-# hardware encoder) in 10-minute pieces, each closed cleanly by its duration, until $1/stop exists.
+# hardware encoder) in 2-minute pieces, each closed by its own duration, until $1/stop exists.
 # If the runner cannot record that way, ffmpeg's AVFoundation capture at 30 fps; the last resort is
 # a screenshot every half second (choppy). Usage: record.sh <dir>
 set -u
@@ -9,17 +9,15 @@ probe="$D/probe.mov"
 screencapture -v -V 2 -x "$probe" > "$D/probe.log" 2>&1
 if [ -s "$probe" ]; then
   echo screencapture > "$D/method"; rm -f "$probe"
+  # 2-minute pieces, each ended by its own duration: a recording stopped by a signal from a script
+  # was never written (every piece of the first filmed run was lost)
   n=0
   while [ ! -f "$D/stop" ]; do
-    screencapture -v -V 600 -x "$D/part-$(printf '%03d' $n).mov" >> "$D/record.log" 2>&1 &
-    pid=$!
-    while kill -0 $pid 2>/dev/null; do
-      # stop early: SIGINT ends a recording and still writes the file
-      [ -f "$D/stop" ] && { kill -INT $pid; wait $pid; break; }
-      sleep 1
-    done
+    screencapture -v -V 120 -x "$D/part-$(printf '%03d' $n).mov" >> "$D/record.log" 2>&1
+    echo "piece $n: exit $?, $(stat -f %z "$D/part-$(printf '%03d' $n).mov" 2>/dev/null || echo missing) bytes" >> "$D/record.log"
     n=$((n + 1))
   done
+  touch "$D/finished"
   exit 0
 fi
 command -v ffmpeg >/dev/null || brew install -q ffmpeg >/dev/null 2>&1
