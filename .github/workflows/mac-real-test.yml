@@ -248,7 +248,7 @@ jobs:
 
       - name: Open Scribe
         run: |
-          SCRIBE_CLOUD_URL="$CLOUD_URL" SCRIBE_REPLAY_DIR="$CALL_DIR" nohup "$EXE" --force-renderer-accessibility > "$OUT/app.stdout.txt" 2>&1 &
+          bash tools/.github/mac-call/launch.sh replay
           sleep 20
           bash tools/.github/mac-call/alive.sh 'launch (meeting apps installed)'
 

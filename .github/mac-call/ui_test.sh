@@ -41,7 +41,17 @@ optional() { "$DESK" press "$1" "$2" > /dev/null 2>&1 && log "pressed optional '
 sysallow() {
   if "$DESK" syshas 'Allow|OK|Open System Settings|Don’t Allow|Don'"'"'t Allow' "${2:-15}" > /dev/null 2>&1; then
     shot "perm-$1"; "$DESK" systree > "$OUT/tree/perm-$1.system.txt" 2>&1
-    if out="$("$DESK" syspress 'Allow|OK' 5)"; then log "permission prompt ($1): $out"; echo "$1: allowed" >> "$OUT/permissions.txt"
+    # prompts can stack (the microphone, then system audio): answer each one until none is left
+    local k pressed=0
+    for k in 1 2 3 4; do
+      if out="$("$DESK" syspress 'Allow|OK' 5)"; then
+        pressed=$((pressed + 1)); log "permission prompt ($1, $k): $out"; sleep 2
+        "$DESK" syshas 'Allow|OK' 3 > /dev/null 2>&1 || break
+        shot "perm-$1-$((k + 1))"; "$DESK" systree > "$OUT/tree/perm-$1-$((k + 1)).system.txt" 2>&1
+      else break; fi
+    done
+    # which app each prompt named ("Scribe" would like…): the prompt text from macOS's own windows
+    if [ "$pressed" -gt 0 ]; then echo "$1: allowed $pressed prompt(s): $(grep -h 'would like' "$OUT"/tree/perm-$1*.system.txt 2>/dev/null | cut -f2 | sort -u | paste -sd ' ' -)" >> "$OUT/permissions.txt"
     else log "permission prompt ($1) has no Allow button"; echo "$1: prompt without Allow ($(grep -o -E 'Open System Settings|Deny' "$OUT/tree/perm-$1.system.txt" | head -1))" >> "$OUT/permissions.txt"; fi
   else log "no permission prompt ($1)"; echo "$1: no prompt" >> "$OUT/permissions.txt"; fi
 }
@@ -222,7 +232,7 @@ permissions)
   # asks, and what Scribe shows. No replay from here on.
   quit_app || exit 1
   sleep 3
-  SCRIBE_CLOUD_URL="$CLOUD_URL" nohup "$EXE" --force-renderer-accessibility >> "$OUT/app.stdout.txt" 2>&1 &
+  bash "$TOOLS/launch.sh"
   sleep 12; overlay; shot 65-before-real-start
   press 'Start meeting' 60 real-start || exit 1
   consent 0
@@ -304,9 +314,9 @@ relaunch)
   sleep 3
   # the same test cloud, and the recorded call unless NO_REPLAY is set
   if [ -n "${NO_REPLAY:-}" ]; then
-    SCRIBE_CLOUD_URL="$CLOUD_URL" nohup "$EXE" --force-renderer-accessibility >> "$OUT/app.stdout.txt" 2>&1 &
+    bash "$TOOLS/launch.sh"
   else
-    SCRIBE_CLOUD_URL="$CLOUD_URL" SCRIBE_REPLAY_DIR="$CALL_DIR" nohup "$EXE" --force-renderer-accessibility >> "$OUT/app.stdout.txt" 2>&1 &
+    bash "$TOOLS/launch.sh" replay
   fi
   sleep 8
   space
