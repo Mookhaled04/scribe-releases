@@ -1,0 +1,205 @@
+# Build and publish Cohere Transcribe 2.0 Standard and Nano on a free GitHub runner, so the owner's
+# connection uploads nothing (the same path as V4: scripts/native/cohere-safe-pack/cohere-v4-model.yml).
+# Copy to Mookhaled04/scribe-releases/.github/workflows/cohere-v2-model.yml; workflows run only
+# from .github/workflows.
+#
+# What it makes, the files scribe_core/models.py pins on release cohere-v2-1:
+#   Standard  cohere-transcribe-2.0-v4q4.gguf          BF16 -> Q4_K_M -> build_v2_mix.py --ffn Q4_K --attn-out Q4_K
+#   Nano      cohere-transcribe-2.0-nano-Q4_K_M.gguf   BF16 -> Q4_K_M
+# The Q4_K_M step is transcribe.cpp 0.6.0's own transcribe-quantize, stock: none of Scribe's
+# patches (packaging/transcribe-probe) touch quantization. Hugging Face's own Q4_K_M files are not
+# used: they differ in bytes from the ones Scribe tested.
+#
+# Size: a public ubuntu-24.04 runner has about 14 GB of free disk and 16 GB of RAM. The files total
+# about 8.3 GB (2B BF16 4.3, its Q4_K_M 1.4, Standard 1.3, Nano BF16 0.9, Nano 0.3), so Nano is built
+# first and every source file is deleted as soon as the next step has read it; the peak on disk is
+# the 2B BF16 plus its Q4_K_M, about 5.8 GB. A GitHub release file must stay under 2 GiB: Standard
+# is 1.22 GiB. The 2B quantize loads the whole BF16 into memory (4.3 GB).
+#
+# Publishing: only when both files match the SHA-256 pinned in the app, unless allow_new_hash is
+# set. On a mismatch nothing is uploaded and the job summary shows the runner's hashes, to compare
+# or to repin after a check. An existing tag is never replaced: bump release_tag instead.
+#
+# Uses the built-in GITHUB_TOKEN to publish, and secrets.SOURCE_READ_TOKEN (as cohere-v4-model.yml)
+# to read build_v2_mix.py from Mookhaled04/meet-scribe.
+name: Build Cohere Transcribe 2 Models
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to create on scribe-releases (scribe_core/models.py COHERE_V2_RELEASE)"
+        required: true
+        default: "cohere-v2-1"
+      meet_scribe_ref:
+        description: "Branch or commit of Mookhaled04/meet-scribe holding build_v2_mix.py"
+        required: true
+        default: "main"
+      allow_new_hash:
+        description: "Publish even when a file's SHA-256 differs from the app's pin (then repin models.py)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-v2:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # transcribe.cpp v0.6.0, the engine Scribe runs (packaging/transcribe-probe/probe.json)
+      TRANSCRIBE_COMMIT: fcdf11ce393741db1bf7a84c9d3b6d74c6684866
+      # Hugging Face sources, pinned to a revision and checked by SHA-256
+      HF_2B: https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-BF16.gguf
+      HF_2B_SHA256: d8d3d340370814d4b1d0cf768cb3a7ea9aa47902b978f9108d413a1714e5cd96
+      HF_NANO: https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-BF16.gguf
+      HF_NANO_SHA256: 990033e5cfc4c819748a7e639e7febd901fa07e29708828a89d638411eb814c8
+      # what the app pins (scribe_core/models.py DOWNLOADS)
+      STD_NAME: cohere-transcribe-2.0-v4q4.gguf
+      STD_SIZE: "1306407296"
+      STD_SHA256: edb7067353114dc1529f5082cbb5d7df049d154407651c8c8f84f7ce08175294
+      NANO_NAME: cohere-transcribe-2.0-nano-Q4_K_M.gguf
+      NANO_SIZE: "334728224"
+      NANO_SHA256: be33888bb15c64a8b22ba3b36f31228dd183c85c9895caa92fa4cdbd3cf99114
+    steps:
+      - name: Refuse an existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::$TAG exists already: bump release_tag instead of replacing its files"
+            exit 1
+          fi
+
+      - name: Make room
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Checkout build_v2_mix.py from meet-scribe
+        uses: actions/checkout@v4
+        with:
+          repository: Mookhaled04/meet-scribe
+          ref: ${{ inputs.meet_scribe_ref }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: meet-scribe
+          sparse-checkout: |
+            scripts/native/cohere-v2/build_v2_mix.py
+
+      - name: Checkout transcribe.cpp v0.6.0
+        uses: actions/checkout@v4
+        with:
+          repository: handy-computer/transcribe.cpp
+          ref: ${{ env.TRANSCRIBE_COMMIT }}
+          persist-credentials: false
+          path: transcribe.cpp
+
+      - name: Build transcribe-quantize
+        run: |
+          cmake -S transcribe.cpp -B qbuild -DCMAKE_BUILD_TYPE=Release \
+            -DTRANSCRIBE_BUILD_TOOLS=ON -DTRANSCRIBE_BUILD_TESTS=OFF -DTRANSCRIBE_BUILD_EXAMPLES=OFF
+          cmake --build qbuild --target transcribe-quantize --parallel
+          ls -l qbuild/bin/transcribe-quantize
+          rm -rf transcribe.cpp
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the mix script's dependencies
+        # the same ggml-base the app loads (transcribe-cpp-native 0.6.0), as on the owner's PC
+        run: |
+          python -m pip install --upgrade pip
+          pip install transcribe-cpp-native==0.6.0 gguf==0.19.0 numpy
+
+      - name: Nano (BF16 -> Q4_K_M)
+        run: |
+          mkdir -p work out
+          curl -fL --retry 3 --retry-delay 5 -o work/nano-BF16.gguf "$HF_NANO"
+          echo "$HF_NANO_SHA256  work/nano-BF16.gguf" | sha256sum -c -
+          qbuild/bin/transcribe-quantize work/nano-BF16.gguf "out/$NANO_NAME" --quant Q4_K_M
+          rm -f work/nano-BF16.gguf
+          df -h /
+
+      - name: Standard (BF16 -> Q4_K_M -> V4-style mix)
+        run: |
+          curl -fL --retry 3 --retry-delay 5 -o work/2b-BF16.gguf "$HF_2B"
+          echo "$HF_2B_SHA256  work/2b-BF16.gguf" | sha256sum -c -
+          qbuild/bin/transcribe-quantize work/2b-BF16.gguf work/2b-Q4_K_M.gguf --quant Q4_K_M
+          rm -f work/2b-BF16.gguf
+          df -h /
+          python meet-scribe/scripts/native/cohere-v2/build_v2_mix.py work/2b-Q4_K_M.gguf "out/$STD_NAME" --ffn Q4_K --attn-out Q4_K
+          rm -f work/2b-Q4_K_M.gguf
+          df -h /
+
+      - name: Compare with the app's pins
+        id: check
+        run: |
+          cd out
+          sha256sum "$NANO_NAME" "$STD_NAME" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ok=true
+          row() {  # name, pinned size, pinned sha
+            local size sha
+            size=$(stat -c%s "$1"); sha=$(sha256sum "$1" | awk '{print $1}')
+            if [ "$size" -gt 2147483647 ]; then echo "::error::$1 is $size bytes, over GitHub's 2 GiB file limit"; exit 1; fi
+            local mark="matches the pin"
+            if [ "$size" != "$2" ] || [ "$sha" != "$3" ]; then mark="DIFFERS from the pin ($2 bytes, $3)"; ok=false; fi
+            echo "| \`$1\` | $size | \`$sha\` | $mark |" >> "$GITHUB_STEP_SUMMARY"
+          }
+          {
+            echo "## Cohere Transcribe 2 models built"
+            echo ""
+            echo "| File | Bytes | SHA-256 | Against scribe_core/models.py |"
+            echo "|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          row "$NANO_NAME" "$NANO_SIZE" "$NANO_SHA256"
+          row "$STD_NAME" "$STD_SIZE" "$STD_SHA256"
+          echo "ok=$ok" >> "$GITHUB_OUTPUT"
+          if [ "$ok" != true ] && [ "${{ inputs.allow_new_hash }}" != true ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "Nothing published: a file differs from the app's pin. Compare, then rerun with allow_new_hash and repin models.py, or find why." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::a built file differs from the app's pin; nothing was published"
+            exit 1
+          fi
+
+      - name: Licence notice
+        run: |
+          cat > out/NOTICE.txt <<EOF
+          Cohere Transcribe 2.0 and Cohere Transcribe 2.0 Nano, by Cohere Labs, under the Apache License 2.0
+          (https://www.apache.org/licenses/LICENSE-2.0).
+
+          Built for Scribe from the GGUF conversions on Hugging Face:
+            $HF_2B
+            $HF_NANO
+          quantized with transcribe.cpp $TRANSCRIBE_COMMIT (transcribe-quantize --quant Q4_K_M); the
+          Standard file then re-quantizes the encoder FFN and attention output to Q4_K
+          (meet-scribe scripts/native/cohere-v2/build_v2_mix.py).
+          EOF
+
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release create "$TAG" "out/$STD_NAME" "out/$NANO_NAME" out/SHA256SUMS.txt out/NOTICE.txt \
+            -R "$GITHUB_REPOSITORY" \
+            --prerelease --latest=false \
+            --title "Cohere Transcribe 2 Standard and Nano ($TAG)" \
+            --notes "Standard ($STD_NAME) and Nano ($NANO_NAME), built on a runner from the Hugging Face BF16 GGUFs with transcribe.cpp 0.6.0. Apache 2.0, see NOTICE.txt."
+
+      - name: Check the download resumes
+        # the app resumes downloads with Range requests (scribe_core/models.py download_url)
+        run: |
+          for f in "$STD_NAME" "$NANO_NAME"; do
+            url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${{ inputs.release_tag }}/$f"
+            code=$(curl -s -o /dev/null -w '%{http_code}' -L -r 0-1023 "$url")
+            echo "$f: HTTP $code" | tee -a "$GITHUB_STEP_SUMMARY"
+            [ "$code" = 206 ] || { echo "::error::$f did not answer 206 to a range request"; exit 1; }
+          done
