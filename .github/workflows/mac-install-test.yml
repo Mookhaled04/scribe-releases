@@ -65,6 +65,12 @@ jobs:
           xattr -w com.apple.quarantine "$Q" "$DMG"
           xattr -l "$DMG"
 
+      - name: Meeting apps in Applications (Zoom, Teams, Slack, Discord)
+        run: |
+          # every Scribe from 0.4.0 to 0.5.0-daybreak.1 quit at launch on a Mac with one of these
+          # (it read their icons); a clean runner never showed it
+          for a in zoom.us 'Microsoft Teams' Slack Discord; do sudo cp -R /System/Applications/Calculator.app "/Applications/$a.app"; done
+
       - name: Install like a drag from the dmg to Applications
         run: |
           set -euo pipefail
