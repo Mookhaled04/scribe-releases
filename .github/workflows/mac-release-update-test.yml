@@ -27,6 +27,10 @@ on:
       to_tag:
         description: 'The release it should update to'
         required: true
+      meeting_apps:
+        description: 'Zoom, Teams, Slack and Discord installed first (0.5.0-daybreak.1 quits at launch with any of them)'
+        type: boolean
+        default: false
       feed:
         description: 'github: the real feed (to_tag published); draft: to_tag still a draft, served locally'
         type: choice
@@ -127,6 +131,12 @@ jobs:
           sed -i '' -E '/^(provider|owner|repo|releaseType|vPrefixedTagName|private|host|protocol|url):/d' "$Y"
           { printf 'provider: generic\nurl: http://127.0.0.1:8471/\n'; cat "$Y"; } > "$Y.new" && mv "$Y.new" "$Y"
           { echo "--- after"; cat "$Y"; } | tee -a "$OUT/feed.txt"
+
+      - name: Meeting apps in Applications (Zoom, Teams, Slack, Discord)
+        if: inputs.meeting_apps
+        run: |
+          for a in zoom.us 'Microsoft Teams' Slack Discord; do sudo cp -R /System/Applications/Calculator.app "/Applications/$a.app"; done
+          echo 'meeting apps installed' | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: 'Grant A the microphone and screen recording (macOS permission database)'
         run: bash .github/mac-update/grant_tcc.sh "$DR_A" | tee "$OUT/tcc.txt"

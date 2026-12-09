@@ -5,6 +5,11 @@
 set -u
 mkdir -p "$OUT/crashes"
 bad=0
+running() { ps -axo command | grep -F "$EXE" | grep -v -e grep -e '--type=' > /dev/null; }
+# macOS writes a crash report a few seconds after the process dies: wait for it
+if ! running; then for i in $(seq 1 20); do
+  find "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports -maxdepth 1 -type f -newer "$RUNNER_TEMP/installed.marker" 2>/dev/null | grep -q -i scribe && break; sleep 1
+done; fi
 new="$(find "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports -maxdepth 1 -type f \
   -newer "$RUNNER_TEMP/installed.marker" 2>/dev/null | grep -i -E 'scribe|electron|python|transcrib' || true)"
 if [ -n "$new" ]; then
@@ -29,7 +34,7 @@ PY
   sudo chmod -R a+r "$OUT/crashes" 2>/dev/null
   bad=1
 fi
-if ! ps -axo command | grep -F "$EXE" | grep -v -e grep -e '--type=' > /dev/null; then
+if ! running; then
   echo "::error::Scribe is not running after $1"
   bad=1
 fi
