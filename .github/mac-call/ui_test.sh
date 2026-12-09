@@ -7,7 +7,11 @@
 #               from the menu and the top bar pill says when it is ready
 #   relaunch    quit Scribe, open it again, and the Space comes back
 # Each step keeps a screenshot and the Accessibility tree (every labelled element on screen).
-# Usage: ui_test.sh onboarding|call|settings|model|relaunch   (env: APP EXE OUT DESK DATA)
+#   share       Hide from screen share: is the overlay in a ScreenCaptureKit capture with it on?
+#   permissions a real recording: the microphone and screen/audio prompts a new user sees
+#   realcall    the test call through a virtual microphone and the speakers, recorded the real way
+#   detect      meeting detection switched on; a Zoom call starts; Scribe offers to record
+# Usage: ui_test.sh <phase>   (env: APP EXE OUT DESK DATA SHOT PY TOOLS CALL_DIR CLOUD_URL)
 set -u
 phase="$1"
 mkdir -p "$OUT/shots" "$OUT/tree"
@@ -27,6 +31,22 @@ waitfor() { # waitfor <label> <seconds> <step name>
   log "FAILED: '$1' did not appear within $2 s ($3)"; shot "fail-$3"; return 1
 }
 optional() { "$DESK" press "$1" "$2" > /dev/null 2>&1 && log "pressed optional '$1'"; return 0; }
+# a macOS permission prompt, if one comes up: keep a screenshot and its text, then press Allow (as a
+# person would). Prompts with no Allow (Screen Recording sends you to System Settings) are recorded.
+sysallow() {
+  if "$DESK" syshas 'Allow|OK|Open System Settings|Don’t Allow|Don'"'"'t Allow' "${2:-15}" > /dev/null 2>&1; then
+    shot "perm-$1"; "$DESK" systree > "$OUT/tree/perm-$1.system.txt" 2>&1
+    if out="$("$DESK" syspress 'Allow|OK' 5)"; then log "permission prompt ($1): $out"; echo "$1: allowed" >> "$OUT/permissions.txt"
+    else log "permission prompt ($1) has no Allow button"; echo "$1: prompt without Allow ($(grep -o -E 'Open System Settings|Deny' "$OUT/tree/perm-$1.system.txt" | head -1))" >> "$OUT/permissions.txt"; fi
+  else log "no permission prompt ($1)"; echo "$1: no prompt" >> "$OUT/permissions.txt"; fi
+}
+quit_app() {
+  osascript -e 'tell application id "com.meetscribe.hud" to quit' 2>/dev/null
+  for i in $(seq 1 60); do ps -axo command | grep -F "$EXE" | grep -v -e grep -e '--type=' > /dev/null || return 0; sleep 1; done
+  log 'FAILED: Scribe did not quit within 60 s'; shot fail-quit; return 1
+}
+transcripts() { ls "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | wc -l | tr -d ' '; }
+overlay() { "$DESK" has 'Start meeting|End meeting' 8 > /dev/null || { "$DESK" key 4 cmd,shift; sleep 3; }; }
 # Scribe's Space in front, then its Settings
 space() { open "$APP"; sleep 4; }
 settings() { space; press 'Settings' 30 open-settings; }
@@ -44,6 +64,8 @@ onboarding)
   shot 02-first-light
   # no microphone on the runner: the check reports what it found, and the step goes on without it
   optional 'Listen' 10
+  # a new Mac asks once whether Scribe may use the microphone
+  sysallow onboarding-microphone 20
   sleep 6; shot 03-mic-check
   press 'Download and continue*' 30 download || exit 1
   waitfor 'You’re ready.|You'"'"'re ready.' 60 ready || exit 1
@@ -104,7 +126,7 @@ settings)
     # Recording holds Detect meeting calls: the meeting apps with their icons (Zoom, Teams, Slack and
     # Discord are installed on this runner; reading their icons quit 0.5.0-daybreak.1 at launch)
     if [ "$row" = Recording ]; then
-      if press 'Detect meeting calls*' 20 detect; then sleep 4; shot 32-detect-meeting-calls; else failed=1; fi
+      if press 'Manage' 20 detect; then sleep 4; shot 32-detect-meeting-calls; press Recording 10 back-to-recording; else failed=1; fi
     fi
   done
   [ "$failed" = 0 ] || exit 1
@@ -140,14 +162,103 @@ model)
   log 'BOTH SPEECH MODELS DOWNLOADED'
   log "MODEL SWITCHED TO $want"
   ;;
+share)
+  # Is the overlay kept out of a screen share? Three captures, each by ScreenCaptureKit (what Zoom,
+  # Teams and Meet in Chrome use) and by screencapture: Hide off, Hide on (Cmd+Shift+S), overlay gone
+  # (Cmd+Shift+H). share_check.py compares the overlay's windows across them.
+  S="$OUT/share"; mkdir -p "$S"
+  overlay; sleep 2; shot 60-share-overlay
+  cap() { "$SHOT" "$S/$1-sck.png" > "$S/$1-sck.txt" 2>&1; screencapture -x "$S/$1-sc.png"; "$DESK" sharing Scribe > "$S/$1-windows.txt"; log "captured $1: $(cat "$S/$1-sck.txt")"; }
+  cap off
+  "$DESK" key 1 cmd,shift; sleep 3; shot 61-share-hide-on
+  cap on
+  "$DESK" key 4 cmd,shift; sleep 3
+  cap gone
+  "$DESK" key 4 cmd,shift; sleep 2; "$DESK" key 1 cmd,shift; sleep 2; shot 62-share-restored
+  # the overlay's windows: on screen with Hide off, gone after Cmd+Shift+H
+  cut -f2 "$S/gone-windows.txt" | sort > "$S/gone-ids.txt"
+  awk -F'\t' 'NR==FNR{g[$1]=1; next} !($2 in g)' "$S/gone-ids.txt" "$S/off-windows.txt" > "$S/overlay-windows.txt"
+  log "overlay windows: $(wc -l < "$S/overlay-windows.txt" | tr -d ' ') ($(cut -f2,4 "$S/overlay-windows.txt" | tr '\n' ' '))"
+  log "share state with Hide on: $(cut -f2,4 "$S/on-windows.txt" | tr '\n' ' ')"
+  W="$(grep -o 'display [0-9]*' "$S/off-sck.txt" | grep -o '[0-9]*')"
+  [ -n "$W" ] || W="$(sips -g pixelWidth "$S/off-sc.png" | awk '/pixelWidth/{print $2}')"
+  "$PY" "$TOOLS/share_check.py" ScreenCaptureKit "$S/off-sck.png" "$S/on-sck.png" "$S/gone-sck.png" "$S/overlay-windows.txt" "$W" | tee -a "$OUT/share-result.txt"
+  sck=${PIPESTATUS[0]}
+  "$PY" "$TOOLS/share_check.py" screencapture "$S/off-sc.png" "$S/on-sc.png" "$S/gone-sc.png" "$S/overlay-windows.txt" "$W" | tee -a "$OUT/share-result.txt"
+  log "SHARE CHECK: ScreenCaptureKit exit $sck (0 hidden, 1 visible, 2 inconclusive)"
+  exit $sck
+  ;;
+permissions)
+  # A recording through the real microphone and system audio, as a new user's first: what macOS
+  # asks, and what Scribe shows. No replay from here on.
+  quit_app || exit 1
+  sleep 3
+  SCRIBE_CLOUD_URL="$CLOUD_URL" nohup "$EXE" --force-renderer-accessibility >> "$OUT/app.stdout.txt" 2>&1 &
+  sleep 12; overlay; shot 65-before-real-start
+  press 'Start meeting' 60 real-start || exit 1
+  optional 'I understand, start' 10
+  sysallow call-microphone 20
+  sysallow call-screen-and-audio 20
+  sleep 8; shot 66-real-call-first-seconds
+  "$DESK" tree "$OUT/tree/66-real-call.txt"
+  press 'End meeting' 20 end-1; sleep 1; press 'End meeting' 5 end-2
+  sleep 10; shot 67-after-first-real-call
+  log 'PERMISSIONS RECORDED'
+  ;;
+realcall)
+  # The test call played into the virtual microphone (BlackHole 2ch: your side) and the speakers
+  # (BlackHole 16ch: the other side), recorded the real way: Start meeting, End meeting.
+  before="$(transcripts)"
+  overlay; shot 70-real-call-before
+  press 'Start meeting' 60 realcall-start || exit 1
+  optional 'I understand, start' 8
+  sysallow realcall 8
+  sleep 6
+  AUDIODEV="BlackHole 2ch" play -q "$CALL_DIR/mic.wav" > "$OUT/play-mic.log" 2>&1 &
+  p1=$!
+  AUDIODEV="BlackHole 16ch" play -q "$CALL_DIR/system.wav" > "$OUT/play-system.log" 2>&1 &
+  p2=$!
+  sleep 15; shot 71-real-call-playing
+  wait $p1 $p2
+  sleep 6; shot 72-real-call-played
+  press 'End meeting' 20 realcall-end-1; sleep 1; press 'End meeting' 5 realcall-end-2
+  for i in $(seq 1 120); do [ "$(transcripts)" -gt "$before" ] && break; sleep 5; done
+  [ "$(transcripts)" -gt "$before" ] || { log 'FAILED: no transcript from the real-audio call'; shot fail-realcall; exit 1; }
+  sleep 4; shot 73-real-call-done
+  log 'REAL AUDIO CALL FINISHED'
+  ;;
+detect)
+  # Meeting detection: switched on in Settings like a person would, then a Zoom call starts (a stand-in
+  # zoom.us app with a Zoom Meeting window and the microphone open) and Scribe should offer to record.
+  settings || exit 1
+  press Recording 20 recording || exit 1
+  sleep 2
+  if ! "$DESK" has 'On for*' 3 > /dev/null; then press 'Detect meeting calls' 20 detect-switch || exit 1; fi
+  waitfor 'On for*' 20 detect-on || exit 1
+  sleep 2; shot 80-detect-on
+  osascript -e 'tell application "System Events" to keystroke "h" using command down' 2>/dev/null
+  open -a /Applications/zoom.us.app
+  sysallow zoom-microphone 15
+  sleep 3; shot 81-zoom-call-started
+  if ! waitfor 'Record this call?|Zoom call*|Record' 90 detect-offer; then
+    "$DESK" systree > "$OUT/tree/detect-missing.system.txt" 2>&1; exit 1
+  fi
+  shot 82-detect-offer
+  optional 'Not now' 10
+  osascript -e 'tell application "zoom.us" to quit' 2>/dev/null; pkill -f zoom.us.app/Contents/MacOS/zoom.us
+  sleep 8; shot 83-zoom-call-ended
+  log 'DETECTION PASSED'
+  ;;
 relaunch)
-  osascript -e 'tell application id "com.meetscribe.hud" to quit' 2>/dev/null
-  for i in $(seq 1 60); do ps -axo command | grep -F "$EXE" | grep -v -e grep -e '--type=' > /dev/null || break; sleep 1; done
-  if ps -axo command | grep -F "$EXE" | grep -v -e grep -e '--type=' > /dev/null; then log 'FAILED: Scribe did not quit within 60 s'; shot fail-quit; exit 1; fi
+  quit_app || exit 1
   log 'quit'
   sleep 3
-  # the same test cloud and recorded call as the first launch
-  SCRIBE_CLOUD_URL="$CLOUD_URL" SCRIBE_REPLAY_DIR="$CALL_DIR" nohup "$EXE" --force-renderer-accessibility >> "$OUT/app.stdout.txt" 2>&1 &
+  # the same test cloud, and the recorded call unless NO_REPLAY is set
+  if [ -n "${NO_REPLAY:-}" ]; then
+    SCRIBE_CLOUD_URL="$CLOUD_URL" nohup "$EXE" --force-renderer-accessibility >> "$OUT/app.stdout.txt" 2>&1 &
+  else
+    SCRIBE_CLOUD_URL="$CLOUD_URL" SCRIBE_REPLAY_DIR="$CALL_DIR" nohup "$EXE" --force-renderer-accessibility >> "$OUT/app.stdout.txt" 2>&1 &
+  fi
   sleep 8
   space
   waitfor 'Settings' 120 space-after-relaunch || exit 1

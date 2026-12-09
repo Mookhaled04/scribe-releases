@@ -1,4 +1,4 @@
-# The installed Mac app used the way a person uses it, on macOS 26 and 27, before a release goes
+# The installed Mac app used the way a person uses it, on macOS 15, 26 and 27, before a release goes
 # public. Nothing here calls Scribe's code directly: the tests press its real buttons (found by their
 # Accessibility labels) and read what its windows show.
 #
@@ -15,6 +15,13 @@
 #                 downloaded from the menu, the top bar pill says ready
 #   5 call again  with that model; transcript vs script
 #   6 relaunch    quit, open again, the Space comes back
+#   7 share       Hide from screen share: the overlay in a ScreenCaptureKit capture (what Zoom, Teams and
+#                 Meet use) with Hide off, on, and gone; reported, does not block (see the summary)
+#   8 permissions a real recording with no permissions given: the prompts a new user sees
+#   9 real audio   permissions given as in System Settings, then the test call through a virtual
+#                 microphone (BlackHole 2ch) and the speakers (BlackHole 16ch); transcript vs script
+#  10 detect      meeting detection switched on in Settings, a stand-in Zoom call starts, Scribe offers
+#                 to record
 #
 # Both speech models end up downloaded through the app: First Light fetches the recommended one,
 # test 4 the other, and test 4 ends by checking the menu shows both on the computer. The screen is
@@ -66,7 +73,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, xcode-27]
+        os: [macos-15, macos-26, xcode-27]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 110
     env:
@@ -126,6 +133,38 @@ jobs:
           done
           ls -d /Applications/*.app | grep -E 'zoom|Teams|Slack|Discord'
 
+      - name: Virtual audio (a microphone and speakers the tests can play into)
+        run: |
+          set -euo pipefail
+          brew install -q --cask blackhole-2ch blackhole-16ch > /dev/null
+          brew install -q switchaudio-osx sox > /dev/null
+          sudo killall coreaudiod || true
+          for i in $(seq 1 20); do SwitchAudioSource -a -t input 2>/dev/null | grep -q 'BlackHole 2ch' && break; sleep 1; done
+          SwitchAudioSource -t input -s 'BlackHole 2ch'
+          SwitchAudioSource -t output -s 'BlackHole 16ch'
+          SwitchAudioSource -t system -s 'BlackHole 16ch' || true
+          { echo "input: $(SwitchAudioSource -c -t input)"; echo "output: $(SwitchAudioSource -c -t output)"; } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: A stand-in Zoom (zoom.us with a Zoom Meeting window and the microphone open)
+        run: |
+          set -euo pipefail
+          Z=/Applications/zoom.us.app
+          sudo rm -rf "$Z"; sudo mkdir -p "$Z/Contents/MacOS"
+          sudo swiftc -O tools/.github/mac-call/fakezoom.swift -o "$Z/Contents/MacOS/zoom.us"
+          sudo tee "$Z/Contents/Info.plist" > /dev/null <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleExecutable</key><string>zoom.us</string>
+            <key>CFBundleIdentifier</key><string>us.zoom.xos.citest</string>
+            <key>CFBundleName</key><string>zoom.us</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>NSMicrophoneUsageDescription</key><string>Test call</string>
+          </dict></plist>
+          PLIST
+          sudo codesign -s - --force "$Z"
+          ls -la "$Z/Contents/MacOS"
+
       - name: Install from the dmg
         run: |
           set -euo pipefail
@@ -144,6 +183,9 @@ jobs:
             echo "OUT=$RUNNER_TEMP/out"
             echo "DESK=$RUNNER_TEMP/tools/desk"
             echo "CLOUD_URL=http://127.0.0.1:$SHIM_PORT"
+            echo "SHOT=$RUNNER_TEMP/tools/shot"
+            echo "PY=$RUNNER_TEMP/venv/bin/python"
+            echo "TOOLS=$GITHUB_WORKSPACE/tools/.github/mac-call"
           } >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/out/shots" "$RUNNER_TEMP/tools"
           sleep 1; touch "$RUNNER_TEMP/installed.marker"
@@ -152,6 +194,7 @@ jobs:
       - name: Desktop helper (find buttons by label, click, keys)
         run: |
           swiftc -O tools/.github/mac-call/desk.swift -o "$DESK"
+          swiftc -O tools/.github/mac-call/shot.swift -o "$SHOT"
           "$DESK" trusted
 
       - name: Local test cloud and test sign-in
@@ -176,16 +219,16 @@ jobs:
       - name: The test call audio (the runner's Python, never the app's)
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q numpy soundfile
+          "$RUNNER_TEMP/venv/bin/pip" install -q numpy soundfile pillow
           "$RUNNER_TEMP/venv/bin/python" tools/.github/mac-call/make_call.py "$CALL_DIR" | tee "$OUT/call.json"
           cp "$CALL_DIR/script.txt" "$OUT/"
           cat > "$RUNNER_TEMP/check.sh" <<'SH'
           #!/bin/bash
-          # check.sh <name>: the newest call's transcript against the script (WER at most 0.25)
+          # check.sh <name> [max WER]: the newest call's transcript against the script (default 0.25)
           T="$(ls -t "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | head -1)"
           [ -n "$T" ] || { echo "::error::$1: no transcript"; exit 1; }
           echo "transcript: $T"; cp "$T" "$OUT/transcript-$1.txt"; cat "$T"; echo
-          "$RUNNER_TEMP/venv/bin/python" tools/.github/mac-call/check_transcript.py "$OUT/script.txt" "$T" 0.25 | tee "$OUT/wer-$1.txt"
+          "$RUNNER_TEMP/venv/bin/python" tools/.github/mac-call/check_transcript.py "$OUT/script.txt" "$T" "${2:-0.25}" | tee "$OUT/wer-$1.txt"
           exit "${PIPESTATUS[0]}"
           SH
           chmod +x "$RUNNER_TEMP/check.sh"
@@ -230,6 +273,35 @@ jobs:
         if: always() && steps.onboarding.outcome == 'success'
         run: bash tools/.github/mac-call/ui_test.sh relaunch && sleep 20 && bash tools/.github/mac-call/alive.sh relaunch
 
+      - name: '7 Hide from screen share'
+        id: share
+        if: always() && steps.onboarding.outcome == 'success'
+        continue-on-error: true
+        run: bash tools/.github/mac-call/ui_test.sh share; code=$?; bash tools/.github/mac-call/alive.sh 'the share check' && exit $code
+
+      - name: '8 First real recording: the permission prompts'
+        id: permissions
+        if: always() && steps.onboarding.outcome == 'success'
+        run: bash tools/.github/mac-call/ui_test.sh permissions && sleep 5 && bash tools/.github/mac-call/alive.sh 'the first real recording'
+
+      - name: '9 A call through the virtual microphone and speakers'
+        id: realcall
+        if: always() && steps.permissions.outcome == 'success'
+        run: |
+          set -e
+          # what a person does in System Settings after the prompts: microphone and screen/system audio on
+          DR="$(codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => //p')"
+          bash tools/.github/mac-update/grant_tcc.sh "$DR" | tee "$OUT/tcc.txt"
+          NO_REPLAY=1 bash tools/.github/mac-call/ui_test.sh relaunch
+          bash tools/.github/mac-call/ui_test.sh realcall
+          bash tools/.github/mac-call/alive.sh 'the real-audio call'
+          "$RUNNER_TEMP/check.sh" realcall 0.35
+
+      - name: '10 Meeting detection: a Zoom call starts'
+        id: detect
+        if: always() && steps.onboarding.outcome == 'success'
+        run: bash tools/.github/mac-call/ui_test.sh detect && bash tools/.github/mac-call/alive.sh 'meeting detection'
+
       - name: Scribe.app is unchanged since install
         if: always()
         run: |
@@ -249,6 +321,12 @@ jobs:
             echo "| model switch to $(cat "$OUT/model-wanted.txt" 2>/dev/null) | ${{ steps.model.outcome }} |"
             echo "| call, other model | ${{ steps.call2.outcome }} |"
             echo "| relaunch | ${{ steps.relaunch.outcome }} |"
+            echo "| hide from screen share | ${{ steps.share.outcome }} |"
+            echo "| first real recording (prompts) | ${{ steps.permissions.outcome }} |"
+            echo "| call through virtual mic and speakers | ${{ steps.realcall.outcome }} |"
+            echo "| meeting detection | ${{ steps.detect.outcome }} |"
+            echo ""; echo "**Hide from screen share:**"; echo '```'; cat "$OUT/share-result.txt" 2>/dev/null || echo 'not run'; echo '```'
+            echo "**Permission prompts:**"; echo '```'; cat "$OUT/permissions.txt" 2>/dev/null || echo 'none recorded'; echo '```'
             for f in "$OUT"/wer-*.txt; do [ -f "$f" ] && echo "" && echo "$(basename "$f"): $(tail -1 "$f")"; done
             ls "$OUT/crashes" 2>/dev/null | sed 's/^/crash report: /'
           } >> "$GITHUB_STEP_SUMMARY"

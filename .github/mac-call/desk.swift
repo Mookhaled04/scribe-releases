@@ -7,6 +7,10 @@
 //   desk has <label> [seconds]      exit 0 once an element with this label is on screen
 //   desk press <label> [seconds]    wait for a button-like element with this label, then click it
 //   desk trusted                    whether this process may read the UI and post clicks
+//   desk syshas|syspress <label> [s] the same in macOS's own windows (permission prompts and the like:
+//                                   every app but Scribe), without bringing Scribe forward
+//   desk sharing [owner]            on-screen windows with their screen-share state (0 = none: kept out
+//                                   of captures), layer and id
 //
 // A label matches an element's title, description or value, ignoring case; a label ending in
 // "*" matches the start of the text. Several labels can be given as "A|B|C".
@@ -49,8 +53,14 @@ struct Item { let role: String; let label: String; let rect: CGRect; let enabled
 // Accessibility only when asked (AXManualAccessibility), so ask first.
 // Chromium also builds it when an assistive app turns on AXEnhancedUserInterface; set both.
 var lastSet: [String] = []
+var systemWide = false
 func appElements() -> [AXUIElement] {
   lastSet = []
+  if systemWide {
+    return NSWorkspace.shared.runningApplications
+      .filter { $0.bundleIdentifier != bundleId && $0.processIdentifier != getpid() }
+      .map { AXUIElementCreateApplication($0.processIdentifier) }
+  }
   return NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).map { app in
     let el = AXUIElementCreateApplication(app.processIdentifier)
     let a = AXUIElementSetAttributeValue(el, "AXManualAccessibility" as CFString, kCFBooleanTrue)
@@ -98,7 +108,7 @@ func find(_ wanted: String, buttonsOnly: Bool, seconds: Double) -> Item? {
   repeat {
     // Chromium shows its page to Accessibility once the app is active: bring Scribe to the front
     // now and then while waiting (another app, such as Finder or Safari, may hold the focus)
-    if tries % 10 == 0 {
+    if tries % 10 == 0 && !systemWide {
       for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleId) { app.activate() }
       usleep(300_000)
     }
@@ -121,6 +131,27 @@ case "windows":
     let name = w[kCGWindowName as String] as? String ?? ""
     print("\(owner)\t\(name)\t\(Int(b["X"] ?? 0)) \(Int(b["Y"] ?? 0)) \(Int(b["Width"] ?? 0)) \(Int(b["Height"] ?? 0))")
   }
+case "sharing":
+  let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+  for w in list {
+    let owner = w[kCGWindowOwnerName as String] as? String ?? ""
+    if args.count > 2 && !owner.localizedCaseInsensitiveContains(args[2]) { continue }
+    let b = w[kCGWindowBounds as String] as? [String: Double] ?? [:]
+    let share = w[kCGWindowSharingState as String] as? Int ?? -1
+    let layer = w[kCGWindowLayer as String] as? Int ?? 0
+    let id = w[kCGWindowNumber as String] as? Int ?? 0
+    print("\(owner)\t\(id)\t\(Int(b["X"] ?? 0)) \(Int(b["Y"] ?? 0)) \(Int(b["Width"] ?? 0)) \(Int(b["Height"] ?? 0))\tsharing=\(share)\tlayer=\(layer)")
+  }
+case "syshas", "syspress":
+  systemWide = true
+  let wanted = args[2], secs = args.count > 3 ? Double(args[3])! : 10
+  guard let f = find(wanted, buttonsOnly: args[1] == "syspress", seconds: secs) else { print("not found: \(wanted)"); exit(1) }
+  if args[1] == "syspress" { click(CGPoint(x: f.rect.midX, y: f.rect.midY)); print("pressed \(f.role) \"\(f.label)\" (system)") }
+  else { print("found \(f.role) \"\(f.label)\" (system)") }
+case "systree":
+  systemWide = true
+  let lines = collect().map { "\($0.role)\t\($0.label.replacingOccurrences(of: "\n", with: " ").prefix(120))" }
+  print(lines.joined(separator: "\n"))
 case "click":
   click(CGPoint(x: Double(args[2])!, y: Double(args[3])!))
 case "tree":
