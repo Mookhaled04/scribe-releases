@@ -52,6 +52,20 @@ quit_app() {
 }
 transcripts() { ls "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | wc -l | tr -d ' '; }
 overlay() { "$DESK" has 'Start meeting|End meeting' 8 > /dev/null || { "$DESK" key 4 cmd,shift; sleep 3; }; }
+# the consent card slides up after Start meeting: let it settle before pressing (a click 1 s in
+# landed where the button had been), then make sure the call started, pressing again if needed
+consent() { # consent <required 0|1>
+  local i
+  for i in 1 2 3; do
+    "$DESK" has 'I understand, start' 4 > /dev/null 2>&1 || break
+    sleep 1.5; "$DESK" press 'I understand, start' 3 > /dev/null 2>&1 && log "pressed 'I understand, start' (try $i)"
+    sleep 2
+  done
+  if "$DESK" has 'I understand, start' 2 > /dev/null 2>&1; then log "FAILED: the consent card is still open"; shot fail-consent; return 1; fi
+  "$DESK" has 'End meeting|End' 20 > /dev/null 2>&1 && return 0
+  [ "$1" = 1 ] && { log "FAILED: the call did not start"; shot fail-call-start; return 1; }
+  return 0
+}
 # Scribe's Space in front, then its Settings
 space() { open "$APP"; sleep 4; }
 settings() { space; press 'Settings' 30 open-settings; }
@@ -116,7 +130,7 @@ call)
   shot 20-overlay
   press 'Start meeting' 60 start || exit 1
   # the first recording asks once; later ones start straight away
-  if [ "$before" = 0 ]; then press 'I understand, start' 30 consent || exit 1; else optional 'I understand, start' 10; fi
+  consent 1 || exit 1
   sleep 10; shot 21-call-starting
   for t in 20 35 50; do sleep 15; shot "22-call-${t}s"; done
   # the recorded call ends by itself; wait for its transcript
@@ -211,7 +225,7 @@ permissions)
   SCRIBE_CLOUD_URL="$CLOUD_URL" nohup "$EXE" --force-renderer-accessibility >> "$OUT/app.stdout.txt" 2>&1 &
   sleep 12; overlay; shot 65-before-real-start
   press 'Start meeting' 60 real-start || exit 1
-  optional 'I understand, start' 10
+  consent 0
   sysallow call-microphone 20
   sysallow call-screen-and-audio 20
   sleep 8; shot 66-real-call-first-seconds
@@ -226,7 +240,7 @@ realcall)
   touch "$OUT/realcall.start"
   overlay; shot 70-real-call-before
   press 'Start meeting' 60 realcall-start || exit 1
-  optional 'I understand, start' 8
+  consent 1 || exit 1
   sysallow realcall 8
   sleep 6
   AUDIODEV="BlackHole 2ch" play -q "$CALL_DIR/mic.wav" > "$OUT/play-mic.log" 2>&1 &
