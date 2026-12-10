@@ -59,8 +59,13 @@ var systemWide = false
 func appElements() -> [AXUIElement] {
   lastSet = []
   if systemWide {
+    // DESK_ONLY / DESK_SKIP: a bundle id to search alone, or to leave out (Safari's "open Scribe?"
+    // sheet has an Allow button too, and was pressed in place of macOS's microphone prompt)
+    let env = ProcessInfo.processInfo.environment
     return NSWorkspace.shared.runningApplications
       .filter { $0.bundleIdentifier != bundleId && $0.processIdentifier != getpid() }
+      .filter { env["DESK_ONLY"] == nil || $0.bundleIdentifier == env["DESK_ONLY"] }
+      .filter { env["DESK_SKIP"] == nil || $0.bundleIdentifier != env["DESK_SKIP"] }
       .map { AXUIElementCreateApplication($0.processIdentifier) }
   }
   return NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).map { app in

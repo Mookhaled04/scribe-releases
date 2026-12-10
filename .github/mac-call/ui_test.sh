@@ -39,6 +39,8 @@ optional() { "$DESK" press "$1" "$2" > /dev/null 2>&1 && log "pressed optional '
 # a macOS permission prompt, if one comes up: keep a screenshot and its text, then press Allow (as a
 # person would). Prompts with no Allow (Screen Recording sends you to System Settings) are recorded.
 sysallow() {
+  # macOS's own prompts only: a browser's Allow is never one of them
+  export DESK_SKIP=com.apple.Safari
   if "$DESK" syshas 'Allow|OK|Open System Settings|Don’t Allow|Don'"'"'t Allow' "${2:-15}" > /dev/null 2>&1; then
     shot "perm-$1"; "$DESK" systree > "$OUT/tree/perm-$1.system.txt" 2>&1
     # prompts can stack (the microphone, then system audio): answer each one until none is left
@@ -91,13 +93,16 @@ onboarding)
   # leave the sign-in screen, and press Open it again if the browser stalls, as a person would
   signed=0
   for try in 1 2 3; do
+    # Safari asks "Do you want to allow this website to open Scribe?": a person presses Allow
+    DESK_ONLY=com.apple.Safari "$DESK" syspress 'Allow' 30 > /dev/null 2>&1 && log 'allowed the browser to open Scribe'
     if "$DESK" has 'Download and continue*' 60 > /dev/null 2>&1; then signed=1; break; fi
     log "sign-in not finished after try $try"; shot "sign-in-wait-$try"
     osascript -e 'quit app "Safari"' 2>/dev/null; sleep 2; open "$APP"; sleep 2
     "$DESK" has 'Download and continue*' 5 > /dev/null 2>&1 && { signed=1; break; }
     optional 'Open it again' 10
   done
-  osascript -e 'quit app "Safari"' 2>/dev/null; sleep 2; open "$APP"
+  # a sheet left open stops a polite quit; make sure the browser is gone
+  osascript -e 'quit app "Safari"' 2>/dev/null; sleep 2; killall Safari 2>/dev/null; open "$APP"
   # First Light since 0.4.0: one setup step (speech files and mic), then Ready
   waitfor 'Download and continue*' 30 first-light || exit 1
   shot 02-first-light
