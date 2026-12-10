@@ -273,12 +273,18 @@ realcall)
   press 'End meeting' 20 realcall-end-1; sleep 1; press 'End meeting' 5 realcall-end-2
   call_s=$(( $(date +%s) - $(stat -f %m "$OUT/realcall.start") ))
   # the call's own folder (Scribe may add it to an open meeting as a part): the newest made since start
-  M=""
+  # The transcript a person sees: the final one, or the call's own transcript while the final one
+  # waits for Scribe Cloud (the test cloud has no model key, so a Cloud call's final pass waits)
+  M=""; T=""
   for i in $(seq 1 120); do
     M="$(find "$DATA/meetings" -mindepth 1 -maxdepth 1 -type d -newer "$OUT/realcall.start" 2>/dev/null | sort | tail -1)"
-    [ -n "$M" ] && [ -s "$M/outputs/transcript.md" ] && break; sleep 5
+    if [ -n "$M" ] && [ -s "$M/outputs/transcript.md" ]; then T="$M/outputs/transcript.md"; break; fi
+    if [ -n "$M" ] && [ "$i" -ge 24 ] && [ -s "$M/transcripts/live.txt" ] && grep -q '"cloud_failed"\|"cloud_pending"' "$M/manifest.json" 2>/dev/null; then
+      T="$M/transcripts/live.txt"; log 'the final transcript waits for Scribe Cloud; checking the call transcript Scribe shows'; break
+    fi
+    sleep 5
   done
-  log "real call folder: ${M:-none}; transcript lines: $(grep -c '^\*\*' "$M/outputs/transcript.md" 2>/dev/null || echo 0)"
+  log "real call folder: ${M:-none}; transcript: ${T:-none}; lines: $(grep -c -E '^\*\*|^\[' "$T" 2>/dev/null || echo 0)"
   # what each side captured, as a person would check by listening: length and loudness of mic and system
   mkdir -p "$OUT/realcall-audio"
   if [ -n "$M" ]; then
@@ -298,12 +304,12 @@ realcall)
       log "FAILED: $(basename "$f") is ${len} s long for a ${call_s} s call"; stretched=1
     fi
   done
-  [ -n "$M" ] && [ -s "$M/outputs/transcript.md" ] || { log 'FAILED: no transcript from the real-audio call'; shot fail-realcall; exit 1; }
+  [ -n "$T" ] && [ -s "$T" ] || { log 'FAILED: no transcript from the real-audio call'; shot fail-realcall; exit 1; }
   [ "$stretched" = 0 ] || { shot fail-realcall-length; exit 1; }
-  cp "$M/outputs/transcript.md" "$OUT/transcript-realcall.md"
+  cp "$T" "$OUT/transcript-realcall.md"
   sides=0
-  grep -q '\*\* Call:\*\*\|\] Call:' "$M/outputs/transcript.md" || { log 'FAILED: nothing from the other side (system audio) in the transcript'; sides=1; }
-  grep -q '\] You:' "$M/outputs/transcript.md" || { log 'FAILED: nothing from your side (microphone) in the transcript'; sides=1; }
+  grep -q '\*\* Call:\*\*\|\] Call:' "$T" || { log 'FAILED: nothing from the other side (system audio) in the transcript'; sides=1; }
+  grep -q '\] You:' "$T" || { log 'FAILED: nothing from your side (microphone) in the transcript'; sides=1; }
   sleep 4; shot 73-real-call-done
   [ "$sides" = 0 ] || exit 1
   log 'REAL AUDIO CALL FINISHED'
