@@ -1,0 +1,77 @@
+# Android APK: builds the Scribe phone app from a branch or tag of the private source repo on this
+# public repo's free runners and keeps the APK as a run artifact (7 days). Nothing is published.
+#
+#   gh workflow run android-build.yml -R Mookhaled04/scribe-releases [-f ref=mobile/app]
+#
+# The app (mobile/ in the source) carries its own Android project. It signs with the project's
+# committed debug key, the same key as the APK installed on the owner's phone, so the build installs
+# over it. A release key replaces that before the app goes to anyone else.
+#
+# Secrets: SOURCE_READ_TOKEN (Contents: read on the source repo).
+name: Android APK
+run-name: Android APK ${{ inputs.ref }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or commit of Mookhaled04/meet-scribe'
+        required: true
+        default: mobile/app
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_REPO: Mookhaled04/meet-scribe
+  # the desktop's DEFAULT_SERVER; the app reads it at build time
+  EXPO_PUBLIC_SCRIBE_CLOUD_URL: https://cloud.scribe.mko.software
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('mobile/android/gradle/wrapper/gradle-wrapper.properties', 'mobile/package-lock.json') }}
+      - name: Install packages
+        working-directory: mobile
+        run: npm ci --no-audit --no-fund
+      - name: Build the APK (arm64)
+        working-directory: mobile/android
+        run: |
+          set -euo pipefail
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          ./gradlew :app:assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+          apk=app/build/outputs/apk/release/app-release.apk
+          ls -la "$apk"
+          sha256sum "$apk" | tee "$apk.sha256"
+          echo "commit $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "size $(stat -c %s "$apk") bytes, sha256 $(cut -d' ' -f1 "$apk.sha256")" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: scribe-android-apk
+          path: |
+            mobile/android/app/build/outputs/apk/release/app-release.apk
+            mobile/android/app/build/outputs/apk/release/app-release.apk.sha256
+          retention-days: 7
+          if-no-files-found: error
