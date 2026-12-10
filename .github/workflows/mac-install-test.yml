@@ -1,4 +1,4 @@
-# Installs a released Mac dmg the way a tester does: downloaded in a browser (so macOS marks it
+# Installs a released Mac dmg the way a tester does: downloaded in Safari from the release page (so macOS marks it
 # quarantined), dragged to Applications, opened. CI's own downloads are never quarantined, so the
 # other Mac jobs only ever see the clean case. A tester on a real Mac (2026-12-01) got "failed
 # integrity check" until they removed the quarantine flag by hand; this reproduces that.
@@ -39,31 +39,57 @@ jobs:
             .github/mac-install
             .github/mac-call
 
-      - name: Download the release dmg
+      - name: Record the screen (smooth video)
+        if: always()
+        run: |
+          nohup bash .github/mac-call/record.sh "$RUNNER_TEMP/video" > /dev/null 2>&1 &
+          sleep 6; echo "recording with: $(cat "$RUNNER_TEMP/video/method" 2>/dev/null)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Download the dmg in Safari, like a user
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           sw_vers | tee -a "$GITHUB_STEP_SUMMARY"
-          mkdir -p "$RUNNER_TEMP/dl" "$OUT/shots"
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*-arm64.dmg' -D "$RUNNER_TEMP/dl"
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*-arm64.dmg.sha256' -D "$RUNNER_TEMP/dl" 2>/dev/null || true
-          cd "$RUNNER_TEMP/dl"
-          # newer releases list SHA-256 in SHA256SUMS.txt instead of a .sha256 beside the dmg
-          if ls ./*.sha256 >/dev/null 2>&1; then shasum -a 256 -c ./*.sha256; else shasum -a 256 ./*.dmg; fi
-          echo "DMG=$RUNNER_TEMP/dl/$(ls *-arm64.dmg)" >> "$GITHUB_ENV"
+          mkdir -p "$OUT/shots" "$RUNNER_TEMP/tools" "$RUNNER_TEMP/sums"
+          swiftc -O .github/mac-call/desk.swift -o "$RUNNER_TEMP/tools/desk"; DESK="$RUNNER_TEMP/tools/desk"
+          "$DESK" trusted
+          NAME="$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -- '-arm64\.dmg$' | head -1)"
+          DL="$HOME/Downloads"; mkdir -p "$DL"; rm -rf "$DL/$NAME" "$DL/$NAME.download"
+          fail() { echo "FAILED: $1" | tee -a "$GITHUB_STEP_SUMMARY"; screencapture -x "$OUT/shots/safari-fail.png" || true; exit 1; }
+          # a person opens the release page in Safari, scrolls to Assets and clicks the dmg's name
+          open -a Safari "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
+          export DESK_ONLY=com.apple.Safari
+          "$DESK" syshas "$NAME" 90 || fail "the release page never showed $NAME"
+          sleep 3; osascript -e 'tell application "Safari" to activate'; "$DESK" key 119 > /dev/null; sleep 2   # End: down to Assets
+          "$DESK" syspress "$NAME" 20 | tee -a "$GITHUB_STEP_SUMMARY" || fail "could not click $NAME"
+          # Safari asks once per site whether it may download; a person presses Allow
+          "$DESK" syspress 'Allow' 15 > /dev/null 2>&1 && echo 'allowed downloads from the site' | tee -a "$GITHUB_STEP_SUMMARY" || true
+          for i in $(seq 1 120); do
+            [ -s "$DL/$NAME" ] && [ ! -e "$DL/$NAME.download" ] && break
+            sleep 5
+          done
+          [ -s "$DL/$NAME" ] && [ ! -e "$DL/$NAME.download" ] || fail "Safari did not finish downloading $NAME within 10 minutes"
+          screencapture -x "$OUT/shots/safari-downloaded.png" || true
+          echo "Safari saved $NAME ($(stat -f %z "$DL/$NAME") bytes)" | tee -a "$GITHUB_STEP_SUMMARY"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p SHA256SUMS.txt -D "$RUNNER_TEMP/sums"
+          want="$(grep -- " \*\?$NAME\$" "$RUNNER_TEMP/sums/SHA256SUMS.txt" | awk '{print $1}' | head -1)"
+          got="$(shasum -a 256 "$DL/$NAME" | awk '{print $1}')"
+          echo "sha256 $got (release lists ${want:-nothing})" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ -n "$want" ] && [ "$got" = "$want" ] || fail "the downloaded dmg does not match SHA256SUMS.txt"
+          echo "DMG=$DL/$NAME" >> "$GITHUB_ENV"
 
-      - name: Gatekeeper on, dmg marked as a Safari download
+      - name: Gatekeeper on, the dmg keeps Safari's own quarantine flag
         run: |
           set -euo pipefail
           echo "gatekeeper before: $(spctl --status 2>&1)"
           spctl --status 2>&1 | grep -q 'enabled' || sudo spctl --global-enable 2>/dev/null || sudo spctl --master-enable || true
           echo "gatekeeper now: $(spctl --status 2>&1)" | tee -a "$OUT/gatekeeper.txt"
-          Q="0083;$(printf '%x' "$(date +%s)");Safari;$(uuidgen)"
+          Q="$(xattr -p com.apple.quarantine "$DMG" 2>/dev/null || true)"
+          echo "quarantine set by the download: ${Q:-none}" | tee -a "$GITHUB_STEP_SUMMARY" "$OUT/gatekeeper.txt"
+          [ -n "$Q" ] || { echo 'FAILED: Safari left no quarantine flag on the dmg'; exit 1; }
           echo "Q=$Q" >> "$GITHUB_ENV"
-          xattr -w com.apple.quarantine "$Q" "$DMG"
-          xattr -l "$DMG"
 
       - name: Meeting apps in Applications (Zoom, Teams, Slack, Discord)
         run: |
@@ -92,12 +118,6 @@ jobs:
           } >> "$GITHUB_ENV"
           codesign -dv "$APP" 2>&1 | grep -E 'Identifier|Signature|TeamIdentifier' || true
           spctl -a -vv -t exec "$APP" 2>&1 | tee "$OUT/spctl.txt" || true
-
-      - name: Record the screen (smooth video)
-        if: always()
-        run: |
-          nohup bash .github/mac-call/record.sh "$RUNNER_TEMP/video" > /dev/null 2>&1 &
-          sleep 6; echo "recording with: $(cat "$RUNNER_TEMP/video/method" 2>/dev/null)" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: 'Launch 1: open it, quarantined (like Launchpad)'
         if: always()
