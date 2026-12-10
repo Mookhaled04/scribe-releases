@@ -177,7 +177,10 @@ model)
   waitfor 'Speech model' 30 speech-model || exit 1
   sleep 2; shot 40-speech-model
   # the picker's button is named by the chosen model; switch to the other one
-  if grep -q -E 'button.*(^|[^A-Za-z])Nano([^A-Za-z]|$)' "$OUT/tree/40-speech-model.txt"; then cur=Nano; want=Standard; else cur=Standard; want=Nano; fi
+  # (the tree's role is AXPopUpButton, labelled exactly Nano or Standard)
+  cur="$(awk -F'	' '$1 == "AXPopUpButton" && ($2 == "Nano" || $2 == "Standard") {print $2; exit}' "$OUT/tree/40-speech-model.txt")"
+  [ -n "$cur" ] || { log 'FAILED: no speech model picker (Nano or Standard) on the page'; shot fail-model-picker; exit 1; }
+  if [ "$cur" = Nano ]; then want=Standard; else want=Nano; fi
   log "speech model now $cur, switching to $want"
   echo "$want" > "$OUT/model-wanted.txt"
   press "$cur" 20 open-model-menu || exit 1
