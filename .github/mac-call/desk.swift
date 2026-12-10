@@ -182,7 +182,19 @@ case "press":
     AXUIElementSetAttributeValue(w, kAXMainAttribute as CFString, kCFBooleanTrue)
     usleep(400_000)
   }
-  click(CGPoint(x: f.rect.midX, y: f.rect.midY))
+  // a person sees when another window covers the button; check what is on top at that point
+  // (the overlay panel covered the Detect meeting calls switch once, and the click went to it)
+  let at = CGPoint(x: f.rect.midX, y: f.rect.midY)
+  if !systemWide, let w = f.window {
+    var hit: AXUIElement?
+    if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(at.x), Float(at.y), &hit) == .success,
+       let h = hit, let hw = attr(h, kAXWindowAttribute), !CFEqual(hw, w) {
+      let top = text(hw as! AXUIElement, kAXTitleAttribute)
+      print("covered: \(f.role) \"\(f.label)\" at \(Int(at.x)),\(Int(at.y)) is under the window \"\(top)\"")
+      exit(3)
+    }
+  }
+  click(at)
   print("pressed \(f.role) \"\(f.label)\" at \(Int(f.rect.midX)),\(Int(f.rect.midY))")
 case "key":
   // desk key <keycode> [cmd,shift,alt]: e.g. 4 = H on a US layout

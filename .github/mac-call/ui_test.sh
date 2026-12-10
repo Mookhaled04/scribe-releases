@@ -80,7 +80,9 @@ consent() { # consent <required 0|1>
 }
 # Scribe's Space in front, then its Settings
 space() { open "$APP"; sleep 4; }
-settings() { space; press 'Settings' 30 open-settings; }
+# the overlay panel stays open after a call and covers the right half of the Space: fold it to the
+# island first, as a person would before working in Settings
+settings() { "$DESK" press Minimize 3 > /dev/null 2>&1 && sleep 1; space; press 'Settings' 30 open-settings; }
 
 case "$phase" in
 onboarding)
