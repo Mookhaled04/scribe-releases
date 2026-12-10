@@ -63,7 +63,20 @@ quit_app() {
   log 'FAILED: Scribe did not quit within 60 s'; shot fail-quit; return 1
 }
 transcripts() { ls "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | wc -l | tr -d ' '; }
-overlay() { "$DESK" has 'Start meeting|End meeting' 8 > /dev/null || { "$DESK" key 4 cmd,shift; sleep 3; }; }
+# the overlay as a person finds it: open already, folded to the island at the top (click it), or
+# hidden (⇧⌘H). ⇧⌘H on the folded island hides it instead, so the island is clicked first.
+overlay() {
+  local try xy
+  "$DESK" has 'Start meeting|End meeting' 4 > /dev/null 2>&1 && return 0
+  for try in 1 2 3; do
+    "$DESK" tree > "$OUT/tree/overlay-find.txt" 2>/dev/null
+    xy="$(awk -F'	' '$2 == "Scribe, collapsed" {split($3, r, " "); printf "%d %d", r[1] + r[3] / 2, r[2] + r[4] / 2; exit}' "$OUT/tree/overlay-find.txt")"
+    if [ -n "$xy" ]; then "$DESK" click $xy; log "opened the folded overlay at $xy"; sleep 2
+    else "$DESK" key 4 cmd,shift; sleep 3; fi
+    "$DESK" has 'Start meeting|End meeting' 6 > /dev/null 2>&1 && return 0
+  done
+  return 1
+}
 # the consent card slides up after Start meeting: let it settle before pressing (a click 1 s in
 # landed where the button had been), then make sure the call started, pressing again if needed
 consent() { # consent <required 0|1>
