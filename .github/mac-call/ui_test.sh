@@ -131,6 +131,11 @@ onboarding)
   sleep 3; shot 04-ready
   # the practice call is optional in the app; here it shows the overlay at work
   press 'Try a practice call' 30 practice || exit 1
+  # a press while the page still settles after the download lands below the button: press again
+  for i in 1 2; do
+    sleep 4; "$DESK" has 'Try a practice call' 2 > /dev/null 2>&1 || break
+    "$DESK" press 'Try a practice call' 10 > /dev/null 2>&1 && log "pressed 'Try a practice call' again (try $((i + 1)))"
+  done
   sleep 3; shot 05-practice
   # Try a practice call starts playing it; Play the sample call shows only on a replay
   optional 'Play the sample call' 5
@@ -156,7 +161,8 @@ onboarding)
 call)
   # the overlay: shown with Cmd+Shift+H if it is hidden
   before="$(ls "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | wc -l | tr -d ' ')"
-  if ! "$DESK" has 'Start meeting' 10 > /dev/null; then "$DESK" key 4 cmd,shift; sleep 3; fi
+  # Settings (left open by the model switch) can cover it: fold Space first, then open the overlay
+  if ! "$DESK" has 'Start meeting' 6 > /dev/null 2>&1; then "$DESK" press Minimize 3 > /dev/null 2>&1 && sleep 1; overlay; fi
   shot 20-overlay
   press 'Start meeting' 60 start || exit 1
   # the first recording asks once; later ones start straight away
