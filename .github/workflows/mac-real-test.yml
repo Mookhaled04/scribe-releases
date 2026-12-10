@@ -273,6 +273,7 @@ jobs:
 
       - name: 'Share live results (step 1)'
         if: always()
+        continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: live-${{ matrix.os }}-${{ github.run_id }}
@@ -292,6 +293,7 @@ jobs:
 
       - name: 'Share live results (step 2)'
         if: always()
+        continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: live-${{ matrix.os }}-${{ github.run_id }}
@@ -311,6 +313,7 @@ jobs:
 
       - name: 'Share live results (step 3)'
         if: always()
+        continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: live-${{ matrix.os }}-${{ github.run_id }}
@@ -330,6 +333,7 @@ jobs:
 
       - name: 'Share live results (step 4)'
         if: always()
+        continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: live-${{ matrix.os }}-${{ github.run_id }}
@@ -349,6 +353,7 @@ jobs:
 
       - name: 'Share live results (step 5)'
         if: always()
+        continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: live-${{ matrix.os }}-${{ github.run_id }}
@@ -368,6 +373,7 @@ jobs:
 
       - name: 'Share live results (step 6)'
         if: always()
+        continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: live-${{ matrix.os }}-${{ github.run_id }}
@@ -388,6 +394,7 @@ jobs:
 
       - name: 'Share live results (step 7)'
         if: always()
+        continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: live-${{ matrix.os }}-${{ github.run_id }}
@@ -407,6 +414,7 @@ jobs:
 
       - name: 'Share live results (step 8)'
         if: always()
+        continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: live-${{ matrix.os }}-${{ github.run_id }}
@@ -434,6 +442,7 @@ jobs:
 
       - name: 'Share live results (step 9)'
         if: always()
+        continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: live-${{ matrix.os }}-${{ github.run_id }}
@@ -453,6 +462,7 @@ jobs:
 
       - name: 'Share live results (step 10)'
         if: always()
+        continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: live-${{ matrix.os }}-${{ github.run_id }}
