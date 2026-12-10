@@ -2,10 +2,14 @@
 # uploads nothing (the same path as cohere-v2-model.yml).
 #
 # What it makes, the file the phone app pins (meet-scribe mobile/src/native/stt.ts PHONE_MODEL):
-#   cohere-transcribe-2-nano-q4.tstt   Cohere Transcribe 2 Nano, 4-bit (group 32), tstt format, 257 MB
-# from Cohere's own Hugging Face weights, with tstt's stock converter at the commit the app vendors
-# (mobile/modules/scribe-recorder/android/src/main/cpp/tstt/UPSTREAM):
-#   convert_cohere.py <hf dir> out --quant q4 --rowsums
+#   cohere-transcribe-2-nano-q4-ctc.tstt   Cohere Transcribe 2 Nano, 4-bit (group 32), tstt format, with
+#   Cohere's word-timing CTC head (aux_ctc.heads.8), 269 MB
+# from Cohere's own Hugging Face weights, in two steps:
+#   1. tstt's stock converter at the commit the app vendors (mobile/.../cpp/tstt/UPSTREAM):
+#        convert_cohere.py <hf dir> base.tstt --quant q4 --rowsums
+#      checked against BASE_SHA256 (the tstt-nano-1 file, the same bytes)
+#   2. tools/add_cohere_align.py base.tstt <hf dir> out (this repo; numpy only): appends the CTC head as
+#      int8 per-channel plus the tables that map decoder tokens to its labels, for word times
 # The phone downloads this file once and unpacks it into the 8-bit file it runs from.
 #
 # Publishing: only when the file matches the SHA-256 pinned in the app, unless allow_new_hash is set.
@@ -19,7 +23,7 @@ on:
       release_tag:
         description: "Release tag to create on scribe-releases (the tag in PHONE_MODEL.url)"
         required: true
-        default: "tstt-nano-1"
+        default: "tstt-nano-2"
       allow_new_hash:
         description: "Publish even when the file's SHA-256 differs from the app's pin (then repin stt.ts)"
         type: boolean
@@ -37,9 +41,11 @@ jobs:
       TSTT_COMMIT: 80bf37cd3f38eb57f4d6ce142cf9ebc86f6988e4
       HF_REPO: https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano/resolve/5c711e69110b7a9759876fe2e1ad4d831ab7bdc8
       HF_WEIGHTS_SHA256: 4b59b6cec716eb988ac7e2e519293d42c5ddd6c615f58914849508f6d2bedc14
-      NAME: cohere-transcribe-2-nano-q4.tstt
-      SIZE: "257251836"
-      SHA256: 6aa6585dd473c971d7029cbce13bf3293f885aee09c13f0fe8aa21b6093809ca
+      BASE: cohere-transcribe-2-nano-q4.tstt
+      BASE_SHA256: 6aa6585dd473c971d7029cbce13bf3293f885aee09c13f0fe8aa21b6093809ca
+      NAME: cohere-transcribe-2-nano-q4-ctc.tstt
+      SIZE: "269363120"
+      SHA256: 6f439c071431b0341f75074d285c348c9fe1d632b05d5a019b7bfb012d91c187
     steps:
       - name: Refuse an existing tag
         env:
@@ -50,6 +56,12 @@ jobs:
             echo "::error::$TAG exists already: bump release_tag instead of replacing its files"
             exit 1
           fi
+
+      - name: Checkout this repo's tools
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: self
 
       - name: Checkout tstt
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -69,14 +81,21 @@ jobs:
 
       - name: Download Cohere Transcribe 2 Nano
         run: |
-          mkdir -p hf out
+          mkdir -p hf out base
           for f in config.json generation_config.json processor_config.json tokenizer.json tokenizer_config.json special_tokens_map.json model.safetensors; do
             curl -fL --retry 3 --retry-delay 5 -o "hf/$f" "$HF_REPO/$f"
           done
+          mkdir -p hf/alignment_tokenizer
+          curl -fL --retry 3 --retry-delay 5 -o hf/alignment_tokenizer/tokenizer.json "$HF_REPO/alignment_tokenizer/tokenizer.json"
           echo "$HF_WEIGHTS_SHA256  hf/model.safetensors" | sha256sum -c -
 
       - name: Convert (4-bit, group 32)
-        run: PYTHONUTF8=1 python tstt/tools/convert_cohere.py hf "out/$NAME" --quant q4 --rowsums
+        run: |
+          PYTHONUTF8=1 python tstt/tools/convert_cohere.py hf "base/$BASE" --quant q4 --rowsums
+          echo "$BASE_SHA256  base/$BASE" | sha256sum -c -
+
+      - name: Add the word-timing CTC head
+        run: PYTHONUTF8=1 python self/tools/add_cohere_align.py "base/$BASE" hf "out/$NAME"
 
       - name: Compare with the app's pin
         run: |
@@ -108,6 +127,8 @@ jobs:
             $HF_REPO/model.safetensors
           with tstt (https://github.com/spelabs-ai/tstt, MIT) at $TSTT_COMMIT:
             convert_cohere.py --quant q4 --rowsums
+          then Scribe's tools/add_cohere_align.py (this repository), which adds the
+          model's own word-timing CTC head (aux_ctc.heads.8) unchanged apart from int8.
           EOF
 
       - name: Publish to GitHub Release
@@ -119,7 +140,7 @@ jobs:
             -R "$GITHUB_REPOSITORY" \
             --prerelease --latest=false \
             --title "Cohere Transcribe 2 Nano for phones ($TAG)" \
-            --notes "Nano in tstt format, 4-bit (257 MB), built on a runner from Cohere's Hugging Face weights with tstt's converter. The phone app downloads it once and unpacks it to 8-bit. Apache 2.0, see NOTICE.txt."
+            --notes "Nano in tstt format, 4-bit, with Cohere's word-timing CTC head (269 MB), built on a runner from Cohere's Hugging Face weights with tstt's converter and tools/add_cohere_align.py. The same model as tstt-nano-1 plus the head, for word times in playback. The phone app downloads it once and unpacks it to 8-bit. Apache 2.0, see NOTICE.txt."
 
       - name: Check the download resumes
         # the phone resumes downloads with Range requests (ModelStore.kt)
