@@ -1,0 +1,130 @@
+# Build and publish the phone's speech model on a free GitHub runner, so the owner's connection
+# uploads nothing (the same path as cohere-v2-model.yml).
+#
+# What it makes, the file the phone app pins (meet-scribe mobile/src/native/stt.ts PHONE_MODEL):
+#   cohere-transcribe-2-nano-q4.tstt   Cohere Transcribe 2 Nano, 4-bit (group 32), tstt format, 257 MB
+# from Cohere's own Hugging Face weights, with tstt's stock converter at the commit the app vendors
+# (mobile/modules/scribe-recorder/android/src/main/cpp/tstt/UPSTREAM):
+#   convert_cohere.py <hf dir> out --quant q4 --rowsums
+# The phone downloads this file once and unpacks it into the 8-bit file it runs from.
+#
+# Publishing: only when the file matches the SHA-256 pinned in the app, unless allow_new_hash is set.
+# On a mismatch nothing is uploaded and the job summary shows the runner's hash. An existing tag is
+# never replaced: bump release_tag instead.
+name: Build the phone speech model
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to create on scribe-releases (the tag in PHONE_MODEL.url)"
+        required: true
+        default: "tstt-nano-1"
+      allow_new_hash:
+        description: "Publish even when the file's SHA-256 differs from the app's pin (then repin stt.ts)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TSTT_COMMIT: 80bf37cd3f38eb57f4d6ce142cf9ebc86f6988e4
+      HF_REPO: https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano/resolve/5c711e69110b7a9759876fe2e1ad4d831ab7bdc8
+      HF_WEIGHTS_SHA256: 4b59b6cec716eb988ac7e2e519293d42c5ddd6c615f58914849508f6d2bedc14
+      NAME: cohere-transcribe-2-nano-q4.tstt
+      SIZE: "257251836"
+      SHA256: 6aa6585dd473c971d7029cbce13bf3293f885aee09c13f0fe8aa21b6093809ca
+    steps:
+      - name: Refuse an existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::$TAG exists already: bump release_tag instead of replacing its files"
+            exit 1
+          fi
+
+      - name: Checkout tstt
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: spelabs-ai/tstt
+          ref: ${{ env.TSTT_COMMIT }}
+          persist-credentials: false
+          path: tstt
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+
+      - name: Install the converter's dependencies
+        # the versions the pinned file was made with
+        run: pip install numpy==2.4.2 torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+
+      - name: Download Cohere Transcribe 2 Nano
+        run: |
+          mkdir -p hf out
+          for f in config.json generation_config.json processor_config.json tokenizer.json tokenizer_config.json special_tokens_map.json model.safetensors; do
+            curl -fL --retry 3 --retry-delay 5 -o "hf/$f" "$HF_REPO/$f"
+          done
+          echo "$HF_WEIGHTS_SHA256  hf/model.safetensors" | sha256sum -c -
+
+      - name: Convert (4-bit, group 32)
+        run: PYTHONUTF8=1 python tstt/tools/convert_cohere.py hf "out/$NAME" --quant q4 --rowsums
+
+      - name: Compare with the app's pin
+        run: |
+          cd out
+          sha256sum "$NAME" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          size=$(stat -c%s "$NAME"); sha=$(sha256sum "$NAME" | awk '{print $1}')
+          mark="matches the pin"
+          if [ "$size" != "$SIZE" ] || [ "$sha" != "$SHA256" ]; then mark="DIFFERS from the pin ($SIZE bytes, $SHA256)"; fi
+          {
+            echo "## Phone speech model built"
+            echo ""
+            echo "| File | Bytes | SHA-256 | Against stt.ts PHONE_MODEL |"
+            echo "|---|---|---|---|"
+            echo "| \`$NAME\` | $size | \`$sha\` | $mark |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$mark" != "matches the pin" ] && [ "${{ inputs.allow_new_hash }}" != true ]; then
+            echo "::error::the built file differs from the app's pin; nothing was published"
+            exit 1
+          fi
+
+      - name: Licence notice
+        run: |
+          cat > out/NOTICE.txt <<EOF
+          Cohere Transcribe 2.0 Nano, by Cohere Labs, under the Apache License 2.0
+          (https://www.apache.org/licenses/LICENSE-2.0).
+
+          Converted for Scribe's phone app from the weights on Hugging Face:
+            $HF_REPO/model.safetensors
+          with tstt (https://github.com/spelabs-ai/tstt, MIT) at $TSTT_COMMIT:
+            convert_cohere.py --quant q4 --rowsums
+          EOF
+
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release create "$TAG" "out/$NAME" out/SHA256SUMS.txt out/NOTICE.txt \
+            -R "$GITHUB_REPOSITORY" \
+            --prerelease --latest=false \
+            --title "Cohere Transcribe 2 Nano for phones ($TAG)" \
+            --notes "Nano in tstt format, 4-bit (257 MB), built on a runner from Cohere's Hugging Face weights with tstt's converter. The phone app downloads it once and unpacks it to 8-bit. Apache 2.0, see NOTICE.txt."
+
+      - name: Check the download resumes
+        # the phone resumes downloads with Range requests (ModelStore.kt)
+        run: |
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${{ inputs.release_tag }}/$NAME"
+          code=$(curl -s -o /dev/null -w '%{http_code}' -L -r 0-1023 "$url")
+          echo "$NAME: HTTP $code" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$code" = 206 ] || { echo "::error::$NAME did not answer 206 to a range request"; exit 1; }
