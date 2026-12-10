@@ -163,13 +163,18 @@ call)
   consent 1 || exit 1
   sleep 10; shot 21-call-starting
   for t in 20 35 50; do sleep 15; shot "22-call-${t}s"; done
-  # the recorded call ends by itself; wait for its transcript
+  # the recorded call ends by itself; wait for its transcript: the final one, or the call's own
+  # transcript while the final one waits for Scribe Cloud (the test cloud has no model key)
+  got=""
   for i in $(seq 1 120); do
-    [ "$(ls "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | wc -l | tr -d ' ')" -gt "$before" ] && break; sleep 5
+    if [ "$(ls "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | wc -l | tr -d ' ')" -gt "$before" ]; then got=final; break; fi
+    M="$(ls -td "$DATA"/meetings/*/ 2>/dev/null | head -1)"; M="${M%/}"
+    if [ -n "$M" ] && [ "$i" -ge 24 ] && [ ! -s "$M/outputs/transcript.md" ] && [ -s "$M/transcripts/live.txt" ]        && grep -q '"cloud_failed"\|"cloud_pending"' "$M/manifest.json" 2>/dev/null; then
+      got=live; log 'the final transcript waits for Scribe Cloud; checking the call transcript Scribe shows'; break
+    fi
+    sleep 5
   done
-  if [ "$(ls "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | wc -l | tr -d ' ')" -le "$before" ]; then
-    log 'FAILED: no new transcript within 10 minutes'; shot fail-no-transcript; exit 1
-  fi
+  [ -n "$got" ] || { log 'FAILED: no new transcript within 10 minutes'; shot fail-no-transcript; exit 1; }
   sleep 5; shot 23-after-call
   open "$APP"; sleep 6; shot 24-space-after-call
   log 'CALL FINISHED'

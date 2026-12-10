@@ -51,6 +51,10 @@ on:
         description: 'Just one macOS (macos-15, macos-26 or xcode-27); empty runs all three'
         required: false
         default: ''
+      skip:
+        description: 'Steps to leave out, by number (3, 6, 7: they need nothing later steps use), e.g. 3,6,7'
+        required: false
+        default: ''
   workflow_call:
     inputs:
       ref:
@@ -65,6 +69,10 @@ on:
         required: false
         default: ''
       only:
+        type: string
+        required: false
+        default: ''
+      skip:
         type: string
         required: false
         default: ''
@@ -233,7 +241,10 @@ jobs:
           cat > "$RUNNER_TEMP/check.sh" <<'SH'
           #!/bin/bash
           # check.sh <name> [max WER]: the newest call's transcript against the script (default 0.25)
-          T="$(ls -t "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | head -1)"
+          # the newest call's final transcript, or its own transcript while the final one waits for Scribe Cloud
+          M="$(ls -td "$DATA"/meetings/*/ 2>/dev/null | head -1)"; M="${M%/}"; T=""
+          if [ -s "$M/outputs/transcript.md" ]; then T="$M/outputs/transcript.md"
+          elif [ -s "$M/transcripts/live.txt" ] && grep -q '"cloud_failed"\|"cloud_pending"' "$M/manifest.json" 2>/dev/null; then T="$M/transcripts/live.txt"; fi
           [ -n "$T" ] || { echo "::error::$1: no transcript"; exit 1; }
           echo "transcript: $T"; cp "$T" "$OUT/transcript-$1.txt"; cat "$T"; echo
           "$RUNNER_TEMP/venv/bin/python" tools/.github/mac-call/check_transcript.py "$OUT/script.txt" "$T" "${2:-0.25}" | tee "$OUT/wer-$1.txt"
@@ -291,7 +302,7 @@ jobs:
 
       - name: '3 Every Settings page'
         id: settings
-        if: always() && steps.onboarding.outcome == 'success'
+        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', inputs.skip), ',3,')
         run: bash tools/.github/mac-call/ui_test.sh settings && bash tools/.github/mac-call/alive.sh settings
 
       - name: 'Live results after step 3'
@@ -348,7 +359,7 @@ jobs:
 
       - name: '6 Quit and open again'
         id: relaunch
-        if: always() && steps.onboarding.outcome == 'success'
+        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', inputs.skip), ',6,')
         run: bash tools/.github/mac-call/ui_test.sh relaunch && sleep 20 && bash tools/.github/mac-call/alive.sh relaunch
 
       - name: 'Live results after step 6'
@@ -367,7 +378,7 @@ jobs:
 
       - name: '7 Hide from screen share'
         id: share
-        if: always() && steps.onboarding.outcome == 'success'
+        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', inputs.skip), ',7,')
         continue-on-error: true
         run: bash tools/.github/mac-call/ui_test.sh share; code=$?; bash tools/.github/mac-call/alive.sh 'the share check' && exit $code
 
