@@ -196,8 +196,20 @@ model)
   # a less accurate model asks first
   optional "Use $want" 10
   sleep 5; shot 42-model-downloading
-  # the download shows in the top bar beside the menu, then says when it is ready
-  if ! waitfor 'New speech model ready*|Speech model download stopped' 1800 model-download; then exit 1; fi
+  # The model menu says how the download goes: a size or percent while it runs, then "In use" (the
+  # overlay's own notice is folded away with the overlay, so read the menu, as a person in Settings would)
+  ready=0
+  for i in $(seq 1 120); do
+    "$DESK" tree > "$OUT/tree/model-poll.txt" 2>/dev/null
+    row="$(awk -F'	' -v w="$want" '$1 == "AXMenuItem" && index($2, w) == 1 {print $2; exit}' "$OUT/tree/model-poll.txt")"
+    if [ -z "$row" ]; then "$DESK" press "$want" 5 > /dev/null 2>&1 || "$DESK" press "$cur" 5 > /dev/null 2>&1; sleep 2; continue; fi
+    [ $((i % 8)) = 1 ] && log "model menu: $row"
+    case "$row" in *"In use"*|*Downloaded*) ready=1; break;; esac
+    if "$DESK" has 'Speech model download stopped' 1 > /dev/null 2>&1; then log "FAILED: the $want download stopped"; shot fail-model-stopped; exit 1; fi
+    sleep 15
+  done
+  [ "$ready" = 1 ] || { log "FAILED: $want not ready within 30 minutes ($row)"; shot fail-model-download; exit 1; }
+  log "model menu: $row"
   shot 43-model-done
   if "$DESK" has 'Speech model download stopped' 2 > /dev/null; then log "FAILED: the $want download stopped"; exit 1; fi
   press Transcript 20 transcript-again; sleep 3; shot 44-model-in-place
