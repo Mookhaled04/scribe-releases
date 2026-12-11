@@ -46,6 +46,10 @@ on:
         description: 'Mac app (only when the tag has the Mac build)'
         type: boolean
         default: true
+      reopen:
+        description: 'Bypass: add the ticked platforms to a release that is already public. It is a draft only while they upload, then public again. The tag never moves.'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -258,6 +262,18 @@ jobs:
           retention-days: 14
           compression-level: 0
 
+      # Bypass for a release that is already public: back to a draft only while this platform
+      # uploads (the publish scripts add files to drafts only); make-public opens it again
+      - name: Reopen the public release
+        if: inputs.reopen
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=true
+            echo "$TAG is a draft again while this platform uploads"
+          fi
       # a draft: Linux and Mac join it; "Make it public" below publishes it when publish is ticked
       - name: Publish as a draft
         env:
@@ -492,6 +508,18 @@ jobs:
         with:
           name: meet-scribe-${{ env.VERSION }}-linux
           path: ${{ env.BUILD_ROOT }}/${{ env.VERSION }}
+      # Bypass for a release that is already public: back to a draft only while this platform
+      # uploads (the publish scripts add files to drafts only); make-public opens it again
+      - name: Reopen the public release
+        if: inputs.reopen
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=true
+            echo "$TAG is a draft again while this platform uploads"
+          fi
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -543,6 +571,18 @@ jobs:
         with:
           name: meet-scribe-${{ env.VERSION }}-macos
           path: ${{ env.BUILD_ROOT }}/${{ env.VERSION }}
+      # Bypass for a release that is already public: back to a draft only while this platform
+      # uploads (the publish scripts add files to drafts only); make-public opens it again
+      - name: Reopen the public release
+        if: inputs.reopen
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=true
+            echo "$TAG is a draft again while this platform uploads"
+          fi
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -557,7 +597,7 @@ jobs:
   # release's update feed, so a public release missing a platform's feed breaks that platform's updates.
   make-public:
     needs: [check, windows, linux, linux-publish, mac, mac-publish]
-    if: always() && inputs.publish
+    if: always() && (inputs.publish || inputs.reopen)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -572,12 +612,22 @@ jobs:
           WANT_WIN: ${{ inputs.windows }}
           WANT_LINUX: ${{ inputs.linux }}
           WANT_MAC: ${{ inputs.mac && needs.check.outputs.has_mac == 'true' }}
+          REOPEN: ${{ inputs.reopen }}
         run: |
           ok=true
           [ "$WANT_WIN" != true ] || [ "$WIN" = success ] || { echo "::error::Windows did not publish ($WIN)"; ok=false; }
           [ "$WANT_LINUX" != true ] || [ "$LINUX" = success ] || { echo "::error::Linux did not publish ($LINUX)"; ok=false; }
           [ "$WANT_MAC" != true ] || [ "$MAC" = success ] || { echo "::error::Mac did not publish ($MAC)"; ok=false; }
-          [ "$ok" = true ] || { echo '::error::The release stays a draft: fix the platform above and run Release again, or publish the draft by hand.'; exit 1; }
+          if [ "$ok" != true ]; then
+            # a reopened release was public before this run: it goes back public with what it had
+            if [ "$REOPEN" = true ] && [ "$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true ]; then
+              gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false
+              echo '::error::A platform failed: the reopened release is public again with the files it has. Fix it and run Release again with reopen.'
+            else
+              echo '::error::The release stays a draft: fix the platform above and run Release again, or publish the draft by hand.'
+            fi
+            exit 1
+          fi
           if [ "$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true ]; then
             gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false
           fi
