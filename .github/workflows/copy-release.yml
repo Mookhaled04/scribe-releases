@@ -1,0 +1,83 @@
+name: Copy release files
+
+# Bypass: put a platform's files from an older release on a newer one, with no build. Use it when a
+# release went out for one platform only (say Mac): installed copies read the newest release's update
+# feed, so a newest release with no daybreak.yml / daybreak-linux.yml shows "update failed" on Windows
+# and Linux. Copying the older release's files there gives those apps a feed again (they stay on the
+# copied version). Nothing is rebuilt and no tag moves.
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: 'Release to copy from, e.g. v0.5.0-daybreak.1'
+        required: true
+      to:
+        description: 'Release to copy to, e.g. v0.5.0-daybreak.2'
+        required: true
+      windows:
+        description: 'Windows installer and its update feed'
+        type: boolean
+        default: true
+      linux:
+        description: 'Linux packages and their update feed'
+        type: boolean
+        default: true
+      mac:
+        description: 'Mac app and its update feed'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.to }}
+  cancel-in-progress: false
+
+jobs:
+  copy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      FROM: ${{ inputs.from }}
+      TO: ${{ inputs.to }}
+      WIN: ${{ inputs.windows }}
+      LINUX: ${{ inputs.linux }}
+      MAC: ${{ inputs.mac }}
+    steps:
+      - name: Copy
+        run: |
+          set -euo pipefail
+          [ "$FROM" != "$TO" ] || { echo '::error::from and to are the same release'; exit 1; }
+          gh release view "$FROM" -R "$REPO" --json tagName >/dev/null || { echo "::error::no release $FROM"; exit 1; }
+          gh release view "$TO" -R "$REPO" --json tagName >/dev/null || { echo "::error::no release $TO"; exit 1; }
+          pat=()
+          [ "$WIN" != true ] || pat+=('\.exe$' '\.exe\.blockmap$' '^(latest|daybreak|beta|alpha)\.yml$' '-windows\.jsonl?$')
+          [ "$LINUX" != true ] || pat+=('\.deb$' '\.rpm$' '\.pkg\.tar\.zst$' '\.AppImage$' '-linux\.yml$' '-linux\.jsonl?$')
+          [ "$MAC" != true ] || pat+=('-mac\.zip$' '-mac\.zip\.blockmap$' '\.dmg$' '-mac\.yml$' '-macos\.jsonl?$')
+          [ ${#pat[@]} -gt 0 ] || { echo '::error::tick at least one platform'; exit 1; }
+          re="$(IFS='|'; echo "${pat[*]}")"
+          mapfile -t names < <(gh release view "$FROM" -R "$REPO" --json assets --jq '.assets[].name' | grep -E "$re" || true)
+          [ ${#names[@]} -gt 0 ] || { echo "::error::$FROM has none of those files"; exit 1; }
+          dir="$RUNNER_TEMP/copy"; mkdir -p "$dir"
+          for n in "${names[@]}"; do
+            echo "copy $n"
+            gh release download "$FROM" -R "$REPO" -p "$n" -D "$dir" --clobber
+            for try in 1 2 3; do
+              gh release upload "$TO" "$dir/$n" -R "$REPO" --clobber && break
+              [ "$try" = 3 ] && { echo "::error::could not upload $n"; exit 1; }
+              sleep 10
+            done
+            rm -f "$dir/$n"
+          done
+          # SHA256SUMS.txt: the target keeps its own lines, and gains the copied files' lines
+          gh release download "$FROM" -R "$REPO" -p SHA256SUMS.txt -O "$dir/from.txt" --clobber 2>/dev/null || : > "$dir/from.txt"
+          gh release download "$TO" -R "$REPO" -p SHA256SUMS.txt -O "$dir/to.txt" --clobber 2>/dev/null || : > "$dir/to.txt"
+          printf '%s\n' "${names[@]}" > "$dir/names.txt"
+          awk 'NR==FNR { want[$0]=1; next } { f=$NF; sub(/^\*/, "", f); if (!(f in want)) print }' "$dir/names.txt" "$dir/to.txt" > "$dir/sums.txt"
+          awk 'NR==FNR { want[$0]=1; next } { f=$NF; sub(/^\*/, "", f); if (f in want) print }' "$dir/names.txt" "$dir/from.txt" >> "$dir/sums.txt"
+          cp "$dir/sums.txt" "$dir/SHA256SUMS.txt"
+          gh release upload "$TO" "$dir/SHA256SUMS.txt" -R "$REPO" --clobber
+          gh release view "$TO" -R "$REPO" --json url,isDraft,assets --jq '"\(.url) draft: \(.isDraft)\n" + ([.assets[].name] | join("\n"))'
