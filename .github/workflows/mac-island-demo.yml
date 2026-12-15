@@ -33,6 +33,11 @@ on:
         description: 'Liquid Glass tint floor (SCRIBE_GLASS_TINT_MIN, 0 to 0.95); empty = app default'
         required: false
         default: ''
+      transparency:
+        description: 'on = turn Reduce Transparency off first so Liquid Glass can show; runner = leave the image as it is'
+        type: choice
+        options: [runner, on]
+        default: runner
       share_branch:
         description: 'Also push the video, keyframes and logs to a captures/run-<id> branch (for readers that cannot download artifacts)'
         type: boolean
@@ -158,6 +163,16 @@ jobs:
           osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' || true
           sleep 1
           defaults read -g AppleInterfaceStyle || true
+
+      - name: Turn off Reduce Transparency (runner images ship with it on, which draws all glass solid)
+        if: inputs.transparency == 'on'
+        run: |
+          defaults write com.apple.universalaccess reduceTransparency -bool false || true
+          sudo defaults write com.apple.universalaccess reduceTransparency -bool false || true
+          defaults -currentHost write com.apple.universalaccess reduceTransparency -bool false || true
+          killall cfprefsd 2>/dev/null || true
+          sleep 1
+          echo "reduceTransparency now: $(defaults read com.apple.universalaccess reduceTransparency 2>&1)" | tee -a "$OUT/env.txt"
 
       - name: Run choreographed Island Liquid Glass demo & film video
         timeout-minutes: 5
