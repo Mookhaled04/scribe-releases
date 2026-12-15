@@ -1,0 +1,4 @@
+ps_processes: 491
+ax_trusted: True
+coreaudio_mic_pids: set()
+cg_tracked_windows: 0
