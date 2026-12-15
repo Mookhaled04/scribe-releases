@@ -1,0 +1,3 @@
+READY: {"type":"ready","engine":"liquid-glass"}
+ATTACHED: {"engine":"liquid-glass","reduceTransparency":true,"increaseContrast":false,"style":"regular","scrim":false,"subdued":true,"type":"attached","tintMin":0.92000000000000004,"tintScale":1}
+EXIT: 0
