@@ -25,6 +25,14 @@ on:
         type: choice
         options: [colorful, bright]
         default: colorful
+      glass_tint_scale:
+        description: 'Liquid Glass tint scale (SCRIBE_GLASS_TINT_SCALE, 0 to 1.5); empty = app default'
+        required: false
+        default: ''
+      glass_tint_min:
+        description: 'Liquid Glass tint floor (SCRIBE_GLASS_TINT_MIN, 0 to 0.95); empty = app default'
+        required: false
+        default: ''
       share_branch:
         description: 'Also push the video, keyframes and logs to a captures/run-<id> branch (for readers that cannot download artifacts)'
         type: boolean
@@ -44,6 +52,8 @@ jobs:
       OUT: ${{ github.workspace }}/island-demo-out
       DEMO_ONLY: ${{ inputs.only == 'recording' && 'recording' || '' }}
       DEMO_BACKDROP: ${{ inputs.backdrop }}
+      SCRIBE_GLASS_TINT_SCALE: ${{ inputs.glass_tint_scale }}
+      SCRIBE_GLASS_TINT_MIN: ${{ inputs.glass_tint_min }}
     steps:
       - name: Checkout source ref
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
