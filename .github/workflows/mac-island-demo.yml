@@ -25,6 +25,10 @@ on:
         type: choice
         options: [colorful, bright]
         default: colorful
+      share_branch:
+        description: 'Also push the video, keyframes and logs to a captures/run-<id> branch (for readers that cannot download artifacts)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,6 +36,8 @@ permissions:
 jobs:
   demo:
     runs-on: macos-26
+    permissions:
+      contents: write
     timeout-minutes: 25
     env:
       SOURCE_REPO: Mookhaled04/meet-scribe
@@ -232,3 +238,20 @@ jobs:
           path: ${{ github.workspace }}/island-demo-out
           retention-days: 7
           if-no-files-found: warn
+
+      - name: Push the capture to a captures branch
+        if: always() && inputs.share_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          [ -d "$OUT" ] || exit 0
+          BR="captures/run-${{ github.run_id }}"
+          DIR="$RUNNER_TEMP/captures"
+          rm -rf "$DIR" && mkdir -p "$DIR" && cp -R "$OUT"/. "$DIR"/
+          cd "$DIR"
+          git init -q -b "$BR"
+          git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" add -A
+          git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" commit -q -m "Island capture from run ${{ github.run_id }}"
+          git push -q "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" "HEAD:refs/heads/$BR"
+          echo "Pushed $BR"
