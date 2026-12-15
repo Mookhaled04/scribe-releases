@@ -1,0 +1,5 @@
+/Users/runner/work/scribe-releases/scribe-releases/hud-electron/build/island-backdrop/ScribeIslandBackdrop
+build/island-backdrop/ScribeIslandBackdrop: Mach-O universal binary with 2 architectures: [x86_64:Mach-O 64-bit executable x86_64] [arm64:Mach-O 64-bit executable arm64]
+build/island-backdrop/ScribeIslandBackdrop (for architecture x86_64):	Mach-O 64-bit executable x86_64
+build/island-backdrop/ScribeIslandBackdrop (for architecture arm64):	Mach-O 64-bit executable arm64
+-rwxr-xr-x  1 runner  staff   461K Dec 15 01:06 build/island-backdrop/ScribeIslandBackdrop

@@ -1,0 +1,10 @@
+Error occurred in handler for 'hud:island-notices': Error: No handler registered for 'hud:island-notices'
+    at Session.<anonymous> (node:electron/js2c/browser_init:2:119668)
+    at Session.emit (node:events:514:28)
+[BACKDROP] ISLAND_BACKDROP ready: liquid-glass
+[BACKDROP] ISLAND_BACKDROP attached: liquid-glass
+[DEMO] GLASS_STATE: true
+[DEMO] 3 / 8 | Live Recording & Audio Waveform — Live mic & call level bars with Arabic/English transcript
+[SHOT] 03-recording-waveform @ 2.41s
+[SHOT] 04-recording-panel-open @ 6.38s
+[BACKDROP] ISLAND_BACKDROP exited 0

@@ -1,0 +1,4 @@
+width=1440
+height=1080
+r_frame_rate=30/1
+duration=30.833333
