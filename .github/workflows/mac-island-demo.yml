@@ -4,6 +4,8 @@
 #
 # Run:
 #   gh workflow run mac-island-demo.yml -R Mookhaled04/scribe-releases -f ref=ci/mac-liquid-glass-demo
+# Only the overlay during a call (recording island, then its live panel) over a bright wallpaper:
+#   gh workflow run mac-island-demo.yml -R Mookhaled04/scribe-releases -f ref=main -f only=recording -f backdrop=bright
 name: Mac Island Liquid Glass Demo
 
 on:
@@ -13,6 +15,16 @@ on:
         description: 'Branch, tag or commit of Mookhaled04/meet-scribe'
         required: true
         default: ci/mac-liquid-glass-demo
+      only:
+        description: 'full = every chapter; recording = only the overlay during a call'
+        type: choice
+        options: [full, recording]
+        default: full
+      backdrop:
+        description: 'colorful = the demo mesh; bright = a light, busy painted wallpaper'
+        type: choice
+        options: [colorful, bright]
+        default: colorful
 
 permissions:
   contents: read
@@ -24,6 +36,8 @@ jobs:
     env:
       SOURCE_REPO: Mookhaled04/meet-scribe
       OUT: ${{ github.workspace }}/island-demo-out
+      DEMO_ONLY: ${{ inputs.only == 'recording' && 'recording' || '' }}
+      DEMO_BACKDROP: ${{ inputs.backdrop }}
     steps:
       - name: Checkout source ref
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
