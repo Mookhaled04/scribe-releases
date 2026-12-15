@@ -1,0 +1,160 @@
+TAP version 13
+# Subtest: helperPath resolves Windows .exe and macOS native Swift binary
+ok 1 - helperPath resolves Windows .exe and macOS native Swift binary
+  ---
+  duration_ms: 0.685125
+  type: 'test'
+  ...
+# Subtest: createIslandBackdrop spawns macOS Swift helper, batches bounds/scale/path, and tracks glass state
+ok 2 - createIslandBackdrop spawns macOS Swift helper, batches bounds/scale/path, and tracks glass state
+  ---
+  duration_ms: 5.582208
+  type: 'test'
+  ...
+# Subtest: resend sends the same picture again after it was deduped
+ok 3 - resend sends the same picture again after it was deduped
+  ---
+  duration_ms: 1.996625
+  type: 'test'
+  ...
+# Subtest: createIslandBackdrop does not spawn native helper on unsupported platforms
+ok 4 - createIslandBackdrop does not spawn native helper on unsupported platforms
+  ---
+  duration_ms: 1.296709
+  type: 'test'
+  ...
+# Subtest: createIslandBackdrop routes only hud on Linux and ignores apanel/mirror so they keep their own fills
+ok 5 - createIslandBackdrop routes only hud on Linux and ignores apanel/mirror so they keep their own fills
+  ---
+  duration_ms: 3.94625
+  type: 'test'
+  ...
+# Subtest: createLinuxBlur encodes Xlib format-32 unsigned long (BigUint64Array on 64-bit) with rounded corner strips
+ok 6 - createLinuxBlur encodes Xlib format-32 unsigned long (BigUint64Array on 64-bit) with rounded corner strips
+  ---
+  duration_ms: 1.220917
+  type: 'test'
+  ...
+# Subtest: the closed-form spring matches islandcn: under-damped overshoots, critically damped does not
+ok 7 - the closed-form spring matches islandcn: under-damped overshoots, critically damped does not
+  ---
+  duration_ms: 0.93175
+  type: 'test'
+  ...
+# Subtest: idle stretches sideways into compact, hover grows the card, and it goes home
+ok 8 - idle stretches sideways into compact, hover grows the card, and it goes home
+  ---
+  duration_ms: 3.383625
+  type: 'test'
+  ...
+# Subtest: an expand interrupted by a collapse turns around from where it is, with no jump
+ok 9 - an expand interrupted by a collapse turns around from where it is, with no jump
+  ---
+  duration_ms: 0.189208
+  type: 'test'
+  ...
+# Subtest: the expanded card stays within the window and its height bounds
+ok 10 - the expanded card stays within the window and its height bounds
+  ---
+  duration_ms: 2.284125
+  type: 'test'
+  ...
+# Subtest: reduced motion: no overshoot, content only crossfades
+ok 11 - reduced motion: no overshoot, content only crossfades
+  ---
+  duration_ms: 1.411208
+  type: 'test'
+  ...
+# Subtest: content follows islandcn: the new layer enters after a delay, blurred and smaller
+ok 12 - content follows islandcn: the new layer enters after a delay, blurred and smaller
+  ---
+  duration_ms: 1.638583
+  type: 'test'
+  ...
+# Subtest: the split: the bubble pinches off the island, fits the 400 px window, and goes home under it
+ok 13 - the split: the bubble pinches off the island, fits the 400 px window, and goes home under it
+  ---
+  duration_ms: 0.499084
+  type: 'test'
+  ...
+# Subtest: Live's split: its bubble comes out of the island's left end, mirrored, and with your agent's both fit
+ok 14 - Live's split: its bubble comes out of the island's left end, mirrored, and with your agent's both fit
+  ---
+  duration_ms: 0.420417
+  type: 'test'
+  ...
+# Subtest: a card out of Live's bubble grows on the left, the island's mark on its right: your agent's mirrored
+ok 15 - a card out of Live's bubble grows on the left, the island's mark on its right: your agent's mirrored
+  ---
+  duration_ms: 0.447333
+  type: 'test'
+  ...
+# Subtest: on a side, the island keeps its outer edge by the window side and grows toward the middle
+ok 16 - on a side, the island keeps its outer edge by the window side and grows toward the middle
+  ---
+  duration_ms: 0.585334
+  type: 'test'
+  ...
+# Subtest: pour open runs to rest
+ok 17 - pour open runs to rest
+  ---
+  duration_ms: 3.527542
+  type: 'test'
+  ...
+# Subtest: pour close runs to rest
+ok 18 - pour close runs to rest
+  ---
+  duration_ms: 0.576791
+  type: 'test'
+  ...
+# Subtest: pourIslandcn open runs to rest
+ok 19 - pourIslandcn open runs to rest
+  ---
+  duration_ms: 3.430709
+  type: 'test'
+  ...
+# Subtest: pourIslandcn close runs to rest
+ok 20 - pourIslandcn close runs to rest
+  ---
+  duration_ms: 1.013792
+  type: 'test'
+  ...
+# Subtest: pourIslandcn free close flies home, is absorbed, and ends as the island alone
+ok 21 - pourIslandcn free close flies home, is absorbed, and ends as the island alone
+  ---
+  duration_ms: 1.929083
+  type: 'test'
+  ...
+# Subtest: pourIslandcn free open takes the island away as the panel lands at its spot
+ok 22 - pourIslandcn free open takes the island away as the panel lands at its spot
+  ---
+  duration_ms: 0.7705
+  type: 'test'
+  ...
+# Subtest: pourIslandcn docked is unchanged by the free options: the island stays at full size
+ok 23 - pourIslandcn docked is unchanged by the free options: the island stays at full size
+  ---
+  duration_ms: 1.121916
+  type: 'test'
+  ...
+# Subtest: pourIslandcn for the agent panel: grows out of its bubble, never draws the island, folds back into it
+ok 24 - pourIslandcn for the agent panel: grows out of its bubble, never draws the island, folds back into it
+  ---
+  duration_ms: 1.384
+  type: 'test'
+  ...
+# Subtest: shapes carry their tint to the glass helper
+ok 25 - shapes carry their tint to the glass helper
+  ---
+  duration_ms: 0.978042
+  type: 'test'
+  ...
+1..25
+# tests 25
+# suites 0
+# pass 25
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 144.473875

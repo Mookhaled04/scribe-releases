@@ -1,0 +1,3 @@
+READY: {"engine":"liquid-glass","type":"ready"}
+ATTACHED: {"tintMin":0.92000000000000004,"tintScale":1,"style":"regular","reduceTransparency":true,"engine":"liquid-glass","subdued":true,"scrim":false,"increaseContrast":false,"type":"attached"}
+EXIT: 0
