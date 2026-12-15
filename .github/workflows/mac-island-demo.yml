@@ -34,9 +34,9 @@ on:
         required: false
         default: ''
       transparency:
-        description: 'on = turn Reduce Transparency off first so Liquid Glass can show; runner = leave the image as it is'
+        description: 'glass = turn Reduce Transparency off first so Liquid Glass can show; runner = leave the image as it is'
         type: choice
-        options: [runner, on]
+        options: [runner, glass]
         default: runner
       share_branch:
         description: 'Also push the video, keyframes and logs to a captures/run-<id> branch (for readers that cannot download artifacts)'
@@ -165,7 +165,7 @@ jobs:
           defaults read -g AppleInterfaceStyle || true
 
       - name: Turn off Reduce Transparency (runner images ship with it on, which draws all glass solid)
-        if: inputs.transparency == 'on'
+        if: inputs.transparency == 'glass'
         run: |
           defaults write com.apple.universalaccess reduceTransparency -bool false || true
           sudo defaults write com.apple.universalaccess reduceTransparency -bool false || true
