@@ -163,3 +163,51 @@ jobs:
       - name: Packaged launch, throwaway data, timings only
         working-directory: src/hud-electron
         run: node ../../probe/tools/perf-probe-launch.cjs --exe "$env:APPDIR\Meet Scribe.exe"
+
+  package45:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { path: probe, persist-credentials: false }
+      - name: Ref
+        run: '"REF=" + ((Get-Content probe/perf-probe.txt | Where-Object { $_ -match "^ref=" }) -replace "^ref=","") >> $env:GITHUB_ENV'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { repository: '${{ env.SOURCE_REPO }}', ref: '${{ env.REF }}', path: src, token: '${{ secrets.SOURCE_READ_TOKEN }}', persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: '22' }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        id: py
+        with: { python-version: '3.12' }
+      - name: Move the lock to the Electron in perf-probe.txt (this run only)
+        working-directory: src/hud-electron
+        run: |
+          $e = ((Get-Content ../../probe/perf-probe.txt | Where-Object { $_ -match '^electron=' }) -replace '^electron=','')
+          $env:ELECTRON_SKIP_BINARY_DOWNLOAD = '1'
+          npm install --save-exact --package-lock-only --no-audit --no-fund "electron@$e" *> $null; if ($LASTEXITCODE) { throw 'npm install electron' }
+          "electron in the lock: " + (Get-Content package-lock.json -Raw | ConvertFrom-Json).packages.'node_modules/electron'.version
+      - name: Build the app folder (no installer, unsigned)
+        working-directory: src
+        run: |
+          ./scripts/build_installer.ps1 -BuildRoot 'D:\scribe-build' -BuildPython '${{ steps.py.outputs.python-path }}' -MinFreeGB 4 -SkipInstaller *> "$env:RUNNER_TEMP\build.log"; $code = $LASTEXITCODE
+          if (-not $?) { $code = 1 }
+          "build exit $code"
+          $v = (Get-Content hud-electron/package.json -Raw | ConvertFrom-Json).version
+          "APPDIR=D:\scribe-build\$v\win-unpacked" >> $env:GITHUB_ENV
+          if (-not (Test-Path "D:\scribe-build\$v\win-unpacked\Meet Scribe.exe")) { Get-Content "$env:RUNNER_TEMP\build.log" | Select-String -Pattern 'error|throw|failed' | Select-Object -Last 8 | ForEach-Object { $_.Line.Substring(0, [Math]::Min(200, $_.Line.Length)) }; throw 'no packaged app' }
+      - name: Packaged self-check (headless, throwaway data)
+        working-directory: src
+        run: |
+          ./scripts/smoke_installed.ps1 -AppDir $env:APPDIR -SmokeData "D:\scribe-build\probe-smoke" *> "$env:RUNNER_TEMP\smoke.log"; $code = $LASTEXITCODE
+          if (-not $?) { $code = 1 }
+          Get-Content "$env:RUNNER_TEMP\smoke.log" | Select-String -Pattern '"ok"\s*:' | ForEach-Object { $_.Line.Trim() }
+          "self-check exit $code"; if ($code) { throw 'self-check failed' }
+      - name: What app.asar holds (flat chunks, shared runtime)
+        working-directory: src/hud-electron
+        run: |
+          npm ci --no-audit --no-fund *> $null
+          node -e "const a=require('@electron/asar');const l=a.listPackage(process.argv[1]).map(s=>s.replace(/\\/g,'/'));const ch=l.filter(s=>/workspace\/renderer\/app\.chunk-[^/]+\.js$/.test(s));const nested=l.filter(s=>/workspace\/renderer\/[^/]+\/app\.chunk-/.test(s));const rt=l.includes('/workspace/vendor/scribe-runtime.js');console.log(JSON.stringify({entries:l.length,flatChunks:ch.length,nestedChunks:nested.length,runtime:rt,bundle:l.includes('/workspace/renderer/app.bundle.js')}));if(!rt||nested.length||!ch.length)process.exit(1)" "$env:APPDIR\resources\app.asar"
+      - name: Packaged launch, throwaway data, timings only
+        working-directory: src/hud-electron
+        run: node ../../probe/tools/perf-probe-launch.cjs --exe "$env:APPDIR\Meet Scribe.exe"

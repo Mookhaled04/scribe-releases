@@ -1,3 +1,3 @@
 # What the Perf probe workflow tests (.github/workflows/perf-probe.yml); a push to this branch runs it.
-ref=34e2a7be6c177f541069b8441d7c4df4e3845be3
+ref=980f01e72fe95ad1944e032abd30f0329eae62da
 electron=45.8.2
