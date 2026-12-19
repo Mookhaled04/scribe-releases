@@ -186,7 +186,7 @@ jobs:
           $e = ((Get-Content ../../probe/perf-probe.txt | Where-Object { $_ -match '^electron=' }) -replace '^electron=','')
           $env:ELECTRON_SKIP_BINARY_DOWNLOAD = '1'
           npm install --save-exact --package-lock-only --no-audit --no-fund "electron@$e" *> $null; if ($LASTEXITCODE) { throw 'npm install electron' }
-          "electron in the lock: " + (Get-Content package-lock.json -Raw | ConvertFrom-Json).packages.'node_modules/electron'.version
+          node -e "console.log('electron in the lock: ' + require('./package-lock.json').packages['node_modules/electron'].version)"
       - name: Build the app folder (no installer, unsigned)
         working-directory: src
         run: |
