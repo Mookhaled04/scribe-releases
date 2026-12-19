@@ -41,6 +41,7 @@ jobs:
         run: |
           npm ci --prefix src/hud-electron --no-audit --no-fund *> $null; if ($LASTEXITCODE) { throw 'npm ci hud-electron' }
           npm ci --prefix src/artifact-space --no-audit --no-fund *> $null; if ($LASTEXITCODE) { throw 'npm ci artifact-space' }
+          npm ci --prefix src/cloud --ignore-scripts --no-audit --no-fund *> $null; if ($LASTEXITCODE) { throw 'npm ci cloud' }
           node src/hud-electron/node_modules/electron/install.js *> $null
           python -m pip install -q pytest pytest-xdist numpy soundfile sounddevice SoundCard cryptography SecretStorage==3.5.0 jeepney==0.9.0 faster-whisper==1.2.1 onnxruntime==1.29.0 pyzmq==27.2.0 psutil==7.2.2 comtypes==1.4.17 uiautomation==2.0.29 *> $null
           if ($LASTEXITCODE) { throw 'pip install' }
@@ -51,14 +52,14 @@ jobs:
           node --test --test-concurrency=4 "test/**/*.test.js" *> "$env:RUNNER_TEMP\js.log"; $code = $LASTEXITCODE
           Select-String -Path "$env:RUNNER_TEMP\js.log" -Pattern '^# (tests|pass|fail|skipped|cancelled) ' | ForEach-Object { $_.Line }
           Select-String -Path "$env:RUNNER_TEMP\js.log" -Pattern '^not ok ' | ForEach-Object { $_.Line }
-          "desktop exit $code"; "JSEXIT=$code" >> $env:GITHUB_ENV
+          "desktop exit $code"; "JSEXIT=$code" >> $env:GITHUB_ENV; $global:LASTEXITCODE = 0
       - name: Python suite (counts and failing names only)
         working-directory: src
         run: |
           python -m pytest tests -q -n auto -p no:cacheprovider *> "$env:RUNNER_TEMP\py.log"; $code = $LASTEXITCODE
           Select-String -Path "$env:RUNNER_TEMP\py.log" -Pattern '^(FAILED|ERROR) ' | ForEach-Object { ($_.Line -split ' - ')[0] }
           Get-Content "$env:RUNNER_TEMP\py.log" -Tail 1
-          "python exit $code"; "PYEXIT=$code" >> $env:GITHUB_ENV
+          "python exit $code"; "PYEXIT=$code" >> $env:GITHUB_ENV; $global:LASTEXITCODE = 0
       - name: Result
         run: if ($env:JSEXIT -ne '0' -or $env:PYEXIT -ne '0') { throw "desktop $env:JSEXIT, python $env:PYEXIT" }
 
@@ -82,6 +83,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund *> $null; if ($LASTEXITCODE) { throw 'npm ci' }
           npm ci --prefix ../artifact-space --no-audit --no-fund *> $null
+          npm ci --prefix ../cloud --ignore-scripts --no-audit --no-fund *> $null
           npm install --save-exact --no-audit --no-fund "electron@$env:ELECTRON" *> "$env:RUNNER_TEMP\e.log"; if ($LASTEXITCODE) { Get-Content "$env:RUNNER_TEMP\e.log" -Tail 5; throw 'npm install electron' }
           node node_modules/electron/install.js *> $null
           "electron " + (Get-Content node_modules/electron/package.json -Raw | ConvertFrom-Json).version
@@ -93,7 +95,7 @@ jobs:
           node --test --test-concurrency=4 "test/**/*.test.js" *> "$env:RUNNER_TEMP\js.log"; $code = $LASTEXITCODE
           Select-String -Path "$env:RUNNER_TEMP\js.log" -Pattern '^# (tests|pass|fail|skipped|cancelled) ' | ForEach-Object { $_.Line }
           Select-String -Path "$env:RUNNER_TEMP\js.log" -Pattern '^not ok ' | ForEach-Object { $_.Line }
-          "desktop exit $code"
+          "desktop exit $code"; $global:LASTEXITCODE = 0
       - name: Launch check (GPU status, GrShaderCache)
         working-directory: src/hud-electron
         run: node ../../probe/tools/perf-probe-launch.cjs
