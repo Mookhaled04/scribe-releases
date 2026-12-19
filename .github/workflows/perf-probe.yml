@@ -1,0 +1,163 @@
+# Perf probe: the Windows half of the private repo's perf rounds, on this public repo's free runners.
+# A push to the perf/round6-probe branch runs it for the commit named in perf-probe.txt.
+#   tests     the complete desktop (Electron 43) and Python suites
+#   e45       the desktop suite on the Electron named in perf-probe.txt, and a launch check
+#   gpu43     the same launch check on Electron 43, to compare
+#   package   the packaged app (scripts/build_installer.ps1 -SkipInstaller), its headless
+#             self-check, what app.asar holds, and a packaged launch with throwaway data
+# This repo is public: steps print counts, timings and failing test names only, never source,
+# meeting text or test output, and upload nothing. The runners have no GPU (WARP), so launch
+# timings and CPU here are not the owner's numbers; only pass/fail and the shader-cache check count.
+name: Perf probe
+run-name: Perf probe ${{ github.event.head_commit.message }}
+
+on:
+  push:
+    branches: [perf/round6-probe]
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_REPO: Mookhaled04/meet-scribe
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { path: probe, persist-credentials: false }
+      - name: Ref
+        run: '"REF=" + ((Get-Content probe/perf-probe.txt | Where-Object { $_ -match "^ref=" }) -replace "^ref=","") >> $env:GITHUB_ENV'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { repository: '${{ env.SOURCE_REPO }}', ref: '${{ env.REF }}', path: src, token: '${{ secrets.SOURCE_READ_TOKEN }}', persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: '22' }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with: { python-version: '3.12' }
+      - name: Install
+        run: |
+          npm ci --prefix src/hud-electron --no-audit --no-fund *> $null; if ($LASTEXITCODE) { throw 'npm ci hud-electron' }
+          npm ci --prefix src/artifact-space --no-audit --no-fund *> $null; if ($LASTEXITCODE) { throw 'npm ci artifact-space' }
+          node src/hud-electron/node_modules/electron/install.js *> $null
+          python -m pip install -q pytest pytest-xdist numpy soundfile sounddevice SoundCard cryptography SecretStorage==3.5.0 jeepney==0.9.0 faster-whisper==1.2.1 onnxruntime==1.29.0 pyzmq==27.2.0 psutil==7.2.2 comtypes==1.4.17 uiautomation==2.0.29 *> $null
+          if ($LASTEXITCODE) { throw 'pip install' }
+      - name: Desktop suite (counts and failing names only)
+        working-directory: src/hud-electron
+        env: { SCRIBE_REQUIRE_BROWSER: '1' }
+        run: |
+          node --test --test-concurrency=4 "test/**/*.test.js" *> "$env:RUNNER_TEMP\js.log"; $code = $LASTEXITCODE
+          Select-String -Path "$env:RUNNER_TEMP\js.log" -Pattern '^# (tests|pass|fail|skipped|cancelled) ' | ForEach-Object { $_.Line }
+          Select-String -Path "$env:RUNNER_TEMP\js.log" -Pattern '^not ok ' | ForEach-Object { $_.Line }
+          "desktop exit $code"; "JSEXIT=$code" >> $env:GITHUB_ENV
+      - name: Python suite (counts and failing names only)
+        working-directory: src
+        run: |
+          python -m pytest tests -q -n auto -p no:cacheprovider *> "$env:RUNNER_TEMP\py.log"; $code = $LASTEXITCODE
+          Select-String -Path "$env:RUNNER_TEMP\py.log" -Pattern '^(FAILED|ERROR) ' | ForEach-Object { ($_.Line -split ' - ')[0] }
+          Get-Content "$env:RUNNER_TEMP\py.log" -Tail 1
+          "python exit $code"; "PYEXIT=$code" >> $env:GITHUB_ENV
+      - name: Result
+        run: if ($env:JSEXIT -ne '0' -or $env:PYEXIT -ne '0') { throw "desktop $env:JSEXIT, python $env:PYEXIT" }
+
+  e45:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { path: probe, persist-credentials: false }
+      - name: Ref
+        run: |
+          "REF=" + ((Get-Content probe/perf-probe.txt | Where-Object { $_ -match '^ref=' }) -replace '^ref=','') >> $env:GITHUB_ENV
+          "ELECTRON=" + ((Get-Content probe/perf-probe.txt | Where-Object { $_ -match '^electron=' }) -replace '^electron=','') >> $env:GITHUB_ENV
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { repository: '${{ env.SOURCE_REPO }}', ref: '${{ env.REF }}', path: src, token: '${{ secrets.SOURCE_READ_TOKEN }}', persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: '22' }
+      - name: Install, then the Electron from perf-probe.txt
+        working-directory: src/hud-electron
+        run: |
+          npm ci --no-audit --no-fund *> $null; if ($LASTEXITCODE) { throw 'npm ci' }
+          npm ci --prefix ../artifact-space --no-audit --no-fund *> $null
+          npm install --save-exact --no-audit --no-fund "electron@$env:ELECTRON" *> "$env:RUNNER_TEMP\e.log"; if ($LASTEXITCODE) { Get-Content "$env:RUNNER_TEMP\e.log" -Tail 5; throw 'npm install electron' }
+          node node_modules/electron/install.js *> $null
+          "electron " + (Get-Content node_modules/electron/package.json -Raw | ConvertFrom-Json).version
+          & node_modules/electron/dist/electron.exe --version
+      - name: Desktop suite on this Electron (counts and failing names only)
+        working-directory: src/hud-electron
+        env: { SCRIBE_REQUIRE_BROWSER: '1' }
+        run: |
+          node --test --test-concurrency=4 "test/**/*.test.js" *> "$env:RUNNER_TEMP\js.log"; $code = $LASTEXITCODE
+          Select-String -Path "$env:RUNNER_TEMP\js.log" -Pattern '^# (tests|pass|fail|skipped|cancelled) ' | ForEach-Object { $_.Line }
+          Select-String -Path "$env:RUNNER_TEMP\js.log" -Pattern '^not ok ' | ForEach-Object { $_.Line }
+          "desktop exit $code"
+      - name: Launch check (GPU status, GrShaderCache)
+        working-directory: src/hud-electron
+        run: node ../../probe/tools/perf-probe-launch.cjs
+
+  gpu43:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { path: probe, persist-credentials: false }
+      - name: Ref
+        run: '"REF=" + ((Get-Content probe/perf-probe.txt | Where-Object { $_ -match "^ref=" }) -replace "^ref=","") >> $env:GITHUB_ENV'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { repository: '${{ env.SOURCE_REPO }}', ref: '${{ env.REF }}', path: src, token: '${{ secrets.SOURCE_READ_TOKEN }}', persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: '22' }
+      - name: Install
+        working-directory: src/hud-electron
+        run: |
+          npm ci --no-audit --no-fund *> $null; if ($LASTEXITCODE) { throw 'npm ci' }
+          node node_modules/electron/install.js *> $null
+          & node_modules/electron/dist/electron.exe --version
+      - name: Launch check (GPU status, GrShaderCache)
+        working-directory: src/hud-electron
+        run: node ../../probe/tools/perf-probe-launch.cjs
+
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { path: probe, persist-credentials: false }
+      - name: Ref
+        run: '"REF=" + ((Get-Content probe/perf-probe.txt | Where-Object { $_ -match "^ref=" }) -replace "^ref=","") >> $env:GITHUB_ENV'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { repository: '${{ env.SOURCE_REPO }}', ref: '${{ env.REF }}', path: src, token: '${{ secrets.SOURCE_READ_TOKEN }}', persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: '22' }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        id: py
+        with: { python-version: '3.12' }
+      - name: Build the app folder (no installer, unsigned)
+        working-directory: src
+        run: |
+          ./scripts/build_installer.ps1 -BuildRoot 'D:\scribe-build' -BuildPython '${{ steps.py.outputs.python-path }}' -MinFreeGB 4 -SkipInstaller *> "$env:RUNNER_TEMP\build.log"; $code = $LASTEXITCODE
+          if (-not $?) { $code = 1 }
+          "build exit $code"
+          $v = (Get-Content hud-electron/package.json -Raw | ConvertFrom-Json).version
+          "APPDIR=D:\scribe-build\$v\win-unpacked" >> $env:GITHUB_ENV
+          if (-not (Test-Path "D:\scribe-build\$v\win-unpacked\Meet Scribe.exe")) { Get-Content "$env:RUNNER_TEMP\build.log" | Select-String -Pattern 'error|throw|failed' | Select-Object -Last 8 | ForEach-Object { $_.Line.Substring(0, [Math]::Min(200, $_.Line.Length)) }; throw 'no packaged app' }
+      - name: Packaged self-check (headless, throwaway data)
+        working-directory: src
+        run: |
+          ./scripts/smoke_installed.ps1 -AppDir $env:APPDIR -SmokeData "D:\scribe-build\probe-smoke" *> "$env:RUNNER_TEMP\smoke.log"; $code = $LASTEXITCODE
+          if (-not $?) { $code = 1 }
+          Get-Content "$env:RUNNER_TEMP\smoke.log" | Select-String -Pattern '"ok"\s*:' | ForEach-Object { $_.Line.Trim() }
+          "self-check exit $code"; if ($code) { throw 'self-check failed' }
+      - name: What app.asar holds (flat chunks, shared runtime)
+        working-directory: src/hud-electron
+        run: |
+          npm ci --no-audit --no-fund *> $null
+          node -e "const a=require('@electron/asar');const l=a.listPackage(process.argv[1]).map(s=>s.replace(/\\/g,'/'));const ch=l.filter(s=>/workspace\/renderer\/app\.chunk-[^/]+\.js$/.test(s));const nested=l.filter(s=>/workspace\/renderer\/[^/]+\/app\.chunk-/.test(s));const rt=l.includes('/workspace/vendor/scribe-runtime.js');console.log(JSON.stringify({entries:l.length,flatChunks:ch.length,nestedChunks:nested.length,runtime:rt,bundle:l.includes('/workspace/renderer/app.bundle.js')}));if(!rt||nested.length||!ch.length)process.exit(1)" "$env:APPDIR\resources\app.asar"
+      - name: Packaged launch, throwaway data, timings only
+        working-directory: src/hud-electron
+        run: node ../../probe/tools/perf-probe-launch.cjs --exe "$env:APPDIR\Meet Scribe.exe"
