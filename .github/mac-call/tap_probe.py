@@ -8,7 +8,7 @@ f = wave.open(P + '/ref.wav'); R = f.getframerate()
 ref = env(np.frombuffer(f.readframes(f.getnframes()), np.int16).astype(np.float32).reshape(-1, f.getnchannels()).mean(1) / 32768, R)
 def place(got, part):   # where a part of the speech is in the recording, to 50 ms
     return int(np.argmax(np.correlate(np.minimum(got, .2), np.minimum(part, .2), 'valid'))) / 20
-for v, name in (('a', 'old'), ('n', 'new')):
+for v, name in [(o, 'old ' + o) for o in 'abcdef'] + [('n', 'NEW')]:
     try:
         raw = open(f'{P}/{v}.raw', 'rb').read(); at = raw.index(b'\n'); h = json.loads(raw[:at]); c = h['channels']; body = raw[at + 1:]
         got = env(np.frombuffer(body[:len(body) // (4 * c) * 4 * c], np.float32).reshape(-1, c).max(1), h['rate'])

@@ -4,12 +4,12 @@ set -u
 P="$RUNNER_TEMP/probe"; mkdir -p "$P"; HERE="$(cd "$(dirname "$0")" && pwd)"
 cp "$1" "$P/a.swift"; cp "$2" "$P/p.swift"
 flags() { :; }
-ALL='a n'
+ALL='a b c d e f n'   # six of the old one, which is when it failed most, and the new one
 swiftc -O -target arm64-apple-macos14.2 "$P/a.swift" -o "$P/a.bin" || exit 1
 swiftc -O -target arm64-apple-macos14.2 "$P/p.swift" -o "$P/p.bin" || exit 1
 for v in $ALL; do
   A="$P/Tap$v.app"; mkdir -p "$A/Contents/MacOS"
-  cp "$P/$([ $v = a ] && echo a || echo p).bin" "$A/Contents/MacOS/tap"
+  cp "$P/$([ $v = n ] && echo p || echo a).bin" "$A/Contents/MacOS/tap"
   cat > "$A/Contents/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>CFBundleExecutable</key><string>tap</string><key>CFBundleIdentifier</key><string>test.tapprobe.$v</string>
@@ -31,6 +31,6 @@ for v in $ALL; do
   rm -f "$P/$v.in"; mkfifo "$P/$v.in"; (sleep 90 > "$P/$v.in") &
   open -n -a "$P/Tap$v.app" --stdin "$P/$v.in" --stdout "$P/$v.raw" --stderr "$P/$v.err.txt" --args $(flags $v)
 done
-sleep 4; date; afplay "$P/ref.wav"; date; sleep 1; pkill -f 'Tap[an].app'; sleep 1
+sleep 4; date; afplay "$P/ref.wav"; date; sleep 1; pkill -f 'Tap[a-n].app'; sleep 1
 "$RUNNER_TEMP/venv/bin/python" "$HERE/tap_probe.py" "$P" | tee "$P/result.txt"; for v in $ALL; do [ $v = d ] || head -2 "$P/$v.err.txt"; done
 log show --last 2m --style compact --predicate 'process == "coreaudiod" AND eventMessage CONTAINS "Overload"' 2>/dev/null | cut -c12-19 | sort | uniq -c | tail -80 > "$P/overload.txt"; echo "overload seconds: $(wc -l < "$P/overload.txt")"
