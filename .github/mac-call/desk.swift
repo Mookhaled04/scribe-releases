@@ -264,6 +264,32 @@ case "diag":
   for (r, c) in roles.sorted(by: { $0.value > $1.value }) { print("\(r)\t\(c)") }
 case "trusted":
   print(AXIsProcessTrusted() ? "accessibility: trusted" : "accessibility: NOT trusted")
+case "winstate", "minimize", "fullscreen":
+  let target = args.count > 2 ? args[2].lowercased() : ""
+  guard let app = NSWorkspace.shared.runningApplications.first(where: {
+    ($0.localizedName ?? "").lowercased().contains(target) || ($0.bundleIdentifier ?? "").lowercased().contains(target)
+  }) else { print("app not found: \(target)"); exit(1) }
+  let axApp = AXUIElementCreateApplication(app.processIdentifier)
+  guard let wins = attr(axApp, kAXWindowsAttribute) as? [AXUIElement], let win = wins.first else {
+    print("window not found: \(target)"); exit(1)
+  }
+  if args[1] == "winstate" {
+    let min = (attr(win, kAXMinimizedAttribute) as? Bool) ?? false
+    let fs = (attr(win, "AXFullScreen") as? Bool) ?? false
+    print("minimized=\(min ? 1 : 0) fullscreen=\(fs ? 1 : 0)")
+  } else if args[1] == "minimize" {
+    let err = AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+    print("minimize: \(err.rawValue)")
+    if err != .success { exit(1) }
+  } else {
+    let on = (args.count > 3 ? args[3] : "on") == "on"
+    let err = AXUIElementSetAttributeValue(win, "AXFullScreen" as CFString, on ? kCFBooleanTrue : kCFBooleanFalse)
+    print("fullscreen \(on ? "on" : "off"): \(err.rawValue)")
+    if err != .success { exit(1) }
+  }
+case "pbfiles":
+  let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+  for u in urls { print(u.path) }
 default:
-  print("usage: desk windows|click|tree|has|press|trusted"); exit(2)
+  print("usage: desk windows|click|tree|has|press|trusted|winstate|minimize|fullscreen|pbfiles"); exit(2)
 }

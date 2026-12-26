@@ -418,15 +418,32 @@ dictate)
   for i in $(seq 1 10); do "$DESK" has 'Allow Scribe to type' 1 > /dev/null 2>&1 || { gone=1; break; }; sleep 2; done
   if [ "$gone" = 1 ]; then log 'the permission was noticed without a restart'
   else log 'the permission was not noticed by itself: Scribe is opened again'; quit_app || exit 1; sleep 2; bash "$TOOLS/launch.sh"; sleep 12; fi
-  textedit allowed; talk 6
+  textedit allowed; talk 10
   for i in $(seq 1 30); do words="$(typed)"; [ -n "$words" ] && break; sleep 1; done
   shot 92-dictated
-  log "with the permission: typed \"$words\""
-  heard "$words" || { log 'FAILED: the words were not typed into TextEdit'; exit 1; }
-  log "typed once: $(echo "$words" | tr 'A-Z' 'a-z' | grep -o fox | wc -l | tr -d ' ') time(s)"
+  log "with the permission (10s hold): typed \"$words\""
+  heard "$words" || { log 'FAILED: the words were not typed into TextEdit after 10s hold'; exit 1; }
+  fox_n="$(echo "$words" | tr 'A-Z' 'a-z' | grep -o fox | wc -l | tr -d ' ')"
+  log "typed once after 10s hold: $fox_n time(s)"
+  [ "${fox_n:-0}" -le 1 ] || { log "FAILED: 10s hold repeated the take ($fox_n times)"; exit 1; }
+  # Escape cancels while listening: nothing is typed or pasted into TextEdit
+  printf 'cancel-before' | pbcopy
+  textedit cancelled
+  (sleep 1; AUDIODEV="BlackHole 2ch" play -q "$OUT/dictate.wav" > "$OUT/play-dictate-cancel.log" 2>&1) &
+  p_aud=$!
+  ("$DESK" hold 49 alt 5) &
+  p_hold=$!
+  sleep 2.5
+  "$DESK" key 53
+  wait $p_hold $p_aud
+  sleep 4
+  cancel_words="$(typed)"; cancel_clip="$(pbpaste)"
+  log "after Escape cancel: typed \"$cancel_words\", clipboard \"$cancel_clip\""
+  [ -z "$cancel_words" ] || { log "FAILED: Escape did not cancel dictation (typed \"$cancel_words\")"; shot fail-dictate-escape; exit 1; }
+  [ "$cancel_clip" = 'cancel-before' ] || { log "FAILED: Escape cancel overwrote clipboard (\"$cancel_clip\")"; shot fail-dictate-escape; exit 1; }
   osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null; pkill -x TextEdit
   log 'DICTATION PASSED'
-  # the call's window beside Scribe: the stand-in Zoom, during a call
+  # the call's window beside Scribe: the stand-in Zoom, during a call (normal, minimized restore, full-screen refusal)
   start_call 93-beside || exit 1
   consent 0; sleep 6
   open -a /Applications/zoom.us.app; sleep 4
@@ -436,9 +453,78 @@ dictate)
   sleep 4; shot 94-call-beside
   after="$("$DESK" windows zoom.us | head -1 | cut -f3)"
   log "the call's window: $before -> $after"
+  [ -n "$after" ] && [ "$before" != "$after" ] || { log 'FAILED: the call window did not move'; end_call beside-end; pkill -f zoom.us.app/Contents/MacOS/zoom.us; exit 1; }
+  # minimized restore: minimize zoom.us to the Dock, then Put the call beside it must bring it back
+  "$DESK" minimize zoom.us || { log 'FAILED: could not minimize zoom.us'; end_call beside-end; pkill -f zoom.us.app/Contents/MacOS/zoom.us; exit 1; }
+  sleep 2
+  min_before="$("$DESK" winstate zoom.us 2>&1)"
+  log "zoom.us after minimize: $min_before"
+  echo "$min_before" | grep -q 'minimized=1' || { log "FAILED: zoom.us did not minimize ($min_before)"; end_call beside-end; pkill -f zoom.us.app/Contents/MacOS/zoom.us; exit 1; }
+  press 'Side panel options|More|More options|Call options' 10 side-menu-min || exit 1
+  sleep 1; press 'Put the call beside it*' 10 beside-min || exit 1
+  sleep 4; shot 95-call-beside-restored
+  min_after="$("$DESK" winstate zoom.us 2>&1)"
+  log "zoom.us after restore beside: $min_after"
+  echo "$min_after" | grep -q 'minimized=0' || { log "FAILED: minimized zoom.us was not restored ($min_after)"; end_call beside-end; pkill -f zoom.us.app/Contents/MacOS/zoom.us; exit 1; }
+  # full-screen refusal: put zoom.us in native full screen, return to Scribe, verify Scribe refuses without leaving full screen
+  "$DESK" fullscreen zoom.us on || log 'fullscreen toggle returned non-zero (checking state)'
+  fs_on=0
+  for i in $(seq 1 10); do
+    "$DESK" winstate zoom.us 2>/dev/null | grep -q 'fullscreen=1' && { fs_on=1; break; }
+    sleep 1
+  done
+  if [ "$fs_on" = 1 ]; then
+    space; sleep 2
+    press 'Side panel options|More|More options|Call options' 10 side-menu-fs || exit 1
+    sleep 1; press 'Put the call beside it*' 10 beside-fs || exit 1
+    sleep 2; shot 96-call-beside-fullscreen
+    waitfor 'That window is full screen*' 10 beside-fullscreen || { "$DESK" fullscreen zoom.us off 2>/dev/null; end_call beside-end; pkill -f zoom.us.app/Contents/MacOS/zoom.us; exit 1; }
+    fs_after="$("$DESK" winstate zoom.us 2>&1)"
+    log "zoom.us after full-screen beside: $fs_after"
+    echo "$fs_after" | grep -q 'fullscreen=1' || { log "FAILED: full-screen window was modified ($fs_after)"; "$DESK" fullscreen zoom.us off 2>/dev/null; end_call beside-end; pkill -f zoom.us.app/Contents/MacOS/zoom.us; exit 1; }
+    "$DESK" fullscreen zoom.us off 2>/dev/null; sleep 2
+  else
+    log 'NOTE: zoom.us did not enter native full screen on this runner; skipping full-screen refusal assertion'
+  fi
   end_call beside-end; pkill -f zoom.us.app/Contents/MacOS/zoom.us
-  [ -n "$after" ] && [ "$before" != "$after" ] || { log 'FAILED: the call window did not move'; exit 1; }
   log 'CALL BESIDE PASSED'
+  # helper files command: place a file URL on NSPasteboard and read it back
+  HELPER="$APP/Contents/Resources/engine/bin/scribe-mac-helper"
+  PEN_IMG="$OUT/pen-clip-test.png"
+  cp "$OUT/shots/92-dictated.png" "$PEN_IMG"
+  files_req="$(node -e 'console.log(JSON.stringify({id:1,cmd:"files",paths:[process.argv[1]]}))' "$PEN_IMG")"
+  files_out="$((printf '%s\n' "$files_req"; sleep 1; printf '{"id":2,"cmd":"quit"}\n'; sleep 0.5) | "$HELPER" 2>&1)"
+  log "helper files reply: $(echo "$files_out" | tr '\n' ' ')"
+  echo "$files_out" | grep -q '"ok":true' || { log 'FAILED: scribe-mac-helper files command did not return ok:true'; exit 1; }
+  pb_files="$("$DESK" pbfiles)"
+  log "NSPasteboard file URLs: $pb_files"
+  echo "$pb_files" | grep -Fq 'pen-clip-test.png' || { log "FAILED: pen file URL not found on NSPasteboard ($pb_files)"; exit 1; }
+  log 'CLIPBOARD FILES PASSED'
+  # pen send to Terminal: 0700 .command script in Scribe data dir launched via /usr/bin/open -a Terminal (with quote & spaces in folder)
+  PEN_DIR="$OUT/pen-dir/it's a test"
+  PEN_MARK="$OUT/pen-terminal-cwd.txt"
+  PEN_SCRIPT="$DATA/pen-send-e2e.command"
+  mkdir -p "$PEN_DIR"; rm -f "$PEN_MARK" "$PEN_SCRIPT"
+  node - "$PEN_DIR" "$PEN_MARK" "$PEN_SCRIPT" <<'NODE'
+const fs = require('node:fs');
+const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+const [dir, mark, script] = process.argv.slice(-3);
+fs.writeFileSync(script, ['#!/bin/sh', `cd ${q(dir)} || exit 1`, `pwd > ${q(mark)}`, 'exit 0', ''].join('\n'), { mode: 0o700 });
+NODE
+  /usr/bin/open -a Terminal "$PEN_SCRIPT"
+  got_cwd=""
+  for i in $(seq 1 20); do [ -s "$PEN_MARK" ] && { got_cwd="$(cat "$PEN_MARK")"; break; }; sleep 1; done
+  shot 97-pen-terminal
+  osascript -e 'tell application "Terminal" to quit' 2>/dev/null; pkill -x Terminal 2>/dev/null || true
+  rm -f "$PEN_SCRIPT"
+  log "pen Terminal cwd: \"$got_cwd\" (expected \"$PEN_DIR\")"
+  [ -n "$got_cwd" ] && [ "$(cd "$PEN_DIR" && pwd -P)" = "$(cd "$got_cwd" && pwd -P)" ] || { log 'FAILED: Terminal .command did not run in target folder'; exit 1; }
+  log 'PEN TERMINAL PASSED'
+  # Claude Code installer failover: bash -o pipefail must return non-zero when curl fails (never exit 0 from empty bash stdin)
+  if bash -o pipefail -c 'curl -fsSL https://127.0.0.1:1/install.sh | bash' >/dev/null 2>&1; then
+    log 'FAILED: pipefail installer check exited 0 on failed curl'; exit 1
+  fi
+  log 'INSTALLER PIPEFAIL PASSED'
   ;;
 relaunch)
   quit_app || exit 1

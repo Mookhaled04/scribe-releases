@@ -173,7 +173,7 @@ jobs:
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
             <key>CFBundleExecutable</key><string>zoom.us</string>
-            <key>CFBundleIdentifier</key><string>us.zoom.xos.citest</string>
+            <key>CFBundleIdentifier</key><string>us.zoom.xos</string>
             <key>CFBundleName</key><string>zoom.us</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>NSMicrophoneUsageDescription</key><string>Test call</string>

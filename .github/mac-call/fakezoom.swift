@@ -12,7 +12,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ note: Notification) {
     window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 640, height: 400),
-                      styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+                      styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    window.collectionBehavior = [.fullScreenPrimary]
     window.title = "Zoom Meeting"
     let label = NSTextField(labelWithString: "Test call (stand-in for Zoom)")
     label.font = .systemFont(ofSize: 22)
