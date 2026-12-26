@@ -76,6 +76,7 @@ newest_call() { # newest_call [a file: only calls made after it]
 # the side panel by itself. Builds where the side panel was off open the overlay's Start meeting.
 start_call() { # start_call <step name>
   space
+  "$DESK" has 'Search settings' 2 > /dev/null 2>&1 && "$DESK" press Close 5 > /dev/null 2>&1 && { log 'closed Settings'; sleep 1; }
   "$DESK" press 'Show overlay*' 2 > /dev/null 2>&1 && { log 'the overlay was hidden: shown again'; sleep 3; }
   press 'New meeting*' 60 "$1-new" || return 1
   sleep 1; shot "$1-start-card"
@@ -384,6 +385,60 @@ detect)
   osascript -e 'tell application "zoom.us" to quit' 2>/dev/null; pkill -f zoom.us.app/Contents/MacOS/zoom.us
   sleep 8; shot 83-zoom-call-ended
   log 'DETECTION PASSED'
+  ;;
+dictate)
+  # Hold the key, talk, let go: the words go into another app. First without the permission to type (the
+  # words must wait on the clipboard), then with it. Then a call's window is put beside Scribe.
+  WORDS='The quick brown fox jumps over the lazy dog'
+  say -o "$OUT/dictate.wav" --file-format=WAVE --data-format=LEI16@48000 "$WORDS"
+  pad() { "$DESK" syspress 'Deny|Not Now' 3 > /dev/null 2>&1; }
+  textedit() { # a blank document in front, ready to type in
+    osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null; pkill -x TextEdit; sleep 1
+    printf '' > "$OUT/typed-$1.txt"; open -a TextEdit "$OUT/typed-$1.txt"; sleep 4
+  }
+  typed() { DESK_ONLY=com.apple.TextEdit "$DESK" systree | awk -F'\t' '$1 == "AXTextArea" {print $2}'; }
+  talk() { # hold Option+Space while the line plays into the microphone
+    (sleep 1; AUDIODEV="BlackHole 2ch" play -q "$OUT/dictate.wav" > "$OUT/play-dictate.log" 2>&1) &
+    "$DESK" hold 49 alt "${1:-6}"; wait
+  }
+  heard() { echo "$1" | tr 'A-Z' 'a-z' | grep -qE 'quick|brown|fox|lazy'; }
+  settings || exit 1
+  press 'AXButton:Dictation' 20 dictation || exit 1
+  sleep 2; press 'AXCheckBox:Dictation' 20 dictation-on || exit 1
+  sleep 4; sysallow dictation-accessibility 6; pad
+  space; waitfor 'Allow Scribe to type' 20 typing-not-allowed || exit 1
+  shot 90-dictation-not-allowed
+  printf 'before' | pbcopy
+  textedit blocked; talk 6; sleep 1; shot 91-dictated-without-permission
+  for i in $(seq 1 30); do clip="$(pbpaste)"; [ "$clip" != before ] && break; sleep 1; done
+  log "without the permission: clipboard \"$clip\", typed \"$(typed)\""
+  heard "$clip" || { log 'FAILED: the words are not on the clipboard'; shot fail-dictate-clipboard; exit 1; }
+  bash "$TOOLS/../mac-update/grant_tcc.sh" "$(codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => //p')" accessibility | tee -a "$OUT/tcc.txt"
+  space; gone=0
+  for i in $(seq 1 10); do "$DESK" has 'Allow Scribe to type' 1 > /dev/null 2>&1 || { gone=1; break; }; sleep 2; done
+  if [ "$gone" = 1 ]; then log 'the permission was noticed without a restart'
+  else log 'the permission was not noticed by itself: Scribe is opened again'; quit_app || exit 1; sleep 2; bash "$TOOLS/launch.sh"; sleep 12; fi
+  textedit allowed; talk 6
+  for i in $(seq 1 30); do words="$(typed)"; [ -n "$words" ] && break; sleep 1; done
+  shot 92-dictated
+  log "with the permission: typed \"$words\""
+  heard "$words" || { log 'FAILED: the words were not typed into TextEdit'; exit 1; }
+  log "typed once: $(echo "$words" | tr 'A-Z' 'a-z' | grep -o fox | wc -l | tr -d ' ') time(s)"
+  osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null; pkill -x TextEdit
+  log 'DICTATION PASSED'
+  # the call's window beside Scribe: the stand-in Zoom, during a call
+  start_call 93-beside || exit 1
+  consent 0; sleep 6
+  open -a /Applications/zoom.us.app; sleep 4
+  before="$("$DESK" windows zoom.us | head -1 | cut -f3)"
+  press 'Side panel options|More|More options|Call options' 10 side-menu || exit 1
+  sleep 1; press 'Put the call beside it*' 10 beside || exit 1
+  sleep 4; shot 94-call-beside
+  after="$("$DESK" windows zoom.us | head -1 | cut -f3)"
+  log "the call's window: $before -> $after"
+  end_call beside-end; pkill -f zoom.us.app/Contents/MacOS/zoom.us
+  [ -n "$after" ] && [ "$before" != "$after" ] || { log 'FAILED: the call window did not move'; exit 1; }
+  log 'CALL BESIDE PASSED'
   ;;
 relaunch)
   quit_app || exit 1

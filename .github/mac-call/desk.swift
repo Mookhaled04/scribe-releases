@@ -103,7 +103,12 @@ func collect() -> [Item] {
 
 func matches(_ item: Item, _ wanted: String) -> Bool {
   wanted.split(separator: "|").contains { raw in
-    let w = raw.trimmingCharacters(in: .whitespaces).lowercased()
+    var w = raw.trimmingCharacters(in: .whitespaces).lowercased()
+    // "AXCheckBox:Dictation": only that role (the list's row has the same name)
+    if w.hasPrefix("ax"), let colon = w.firstIndex(of: ":") {
+      if item.role.lowercased() != w[..<colon] { return false }
+      w = String(w[w.index(after: colon)...])
+    }
     let l = item.label.lowercased()
     return w.hasSuffix("*") ? l.hasPrefix(String(w.dropLast())) : l == w
   }
@@ -231,6 +236,25 @@ case "key":
   let code = CGKeyCode(Int(args[2])!)
   let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true); down?.flags = flags; post(down)
   let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false); up?.flags = flags; post(up)
+case "hold":
+  // desk hold <keycode> <cmd,shift,alt> <seconds>: the key goes down, repeats as a held key does, and comes up
+  var held: CGEventFlags = []
+  for m in args[3].split(separator: ",") {
+    if m == "cmd" { held.insert(.maskCommand) }
+    if m == "shift" { held.insert(.maskShift) }
+    if m == "alt" { held.insert(.maskAlternate) }
+  }
+  let holdCode = CGKeyCode(Int(args[2])!)
+  let until = Date().addingTimeInterval(Double(args[4])!)
+  func send(_ down: Bool, _ again: Bool) {
+    let e = CGEvent(keyboardEventSource: nil, virtualKey: holdCode, keyDown: down)
+    e?.flags = held
+    if again { e?.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+    e?.post(tap: .cghidEventTap)
+  }
+  send(true, false); usleep(400_000)
+  while Date() < until { send(true, true); usleep(80_000) }
+  send(false, false); usleep(60_000)
 case "diag":
   // what Accessibility shows of Scribe right now: set results, then element counts by role
   _ = collect(); usleep(1_500_000); roles = [:]

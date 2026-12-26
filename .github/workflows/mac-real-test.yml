@@ -474,6 +474,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
+      - name: '11 Hold the key and talk, then put the call beside Scribe'
+        id: dictate
+        if: always() && steps.realcall.outcome != 'skipped' && steps.onboarding.outcome == 'success'
+        run: |
+          if [ ! -x "$APP/Contents/Resources/engine/bin/scribe-mac-helper" ]; then echo 'this build has no Mac helper: skipped'; exit 0; fi
+          bash tools/.github/mac-call/ui_test.sh dictate && bash tools/.github/mac-call/alive.sh 'dictation'
+
+      - name: 'Live results after step 11'
+        if: always()
+        run: bash tools/.github/mac-call/live.sh 'step 11' '${{ steps.dictate.outcome }}'
+
       - name: Scribe.app is unchanged since install
         if: always()
         run: |
@@ -497,6 +508,7 @@ jobs:
             echo "| first real recording (prompts) | ${{ steps.permissions.outcome }} |"
             echo "| call through virtual mic and speakers | ${{ steps.realcall.outcome }} |"
             echo "| meeting detection | ${{ steps.detect.outcome }} |"
+            echo "| hold to talk, call beside | ${{ steps.dictate.outcome }} |"
             echo ""; echo "**Hide from screen share:**"; echo '```'; cat "$OUT/share-result.txt" 2>/dev/null || echo 'not run'; echo '```'
             echo "**Permission prompts:**"; echo '```'; cat "$OUT/permissions.txt" 2>/dev/null || echo 'none recorded'; echo '```'
             for f in "$OUT"/wer-*.txt; do [ -f "$f" ] && echo "" && echo "$(basename "$f"): $(tail -1 "$f")"; done
