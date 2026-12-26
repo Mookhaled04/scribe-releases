@@ -394,8 +394,8 @@ realcall)
   sleep 6
   AUDIODEV="BlackHole 2ch" play -q "$CALL_DIR/mic.wav" > "$OUT/play-mic.log" 2>&1 &
   p1=$!
-  # the other side through macOS's own player, as a meeting app's sound is: on macOS 15 and 26 the tap drops
-  # parts of what sox plays while the speakers still play all of it, and nothing of what afplay plays
+  # the other side through macOS's own player, as an app's sound is. This step is the regression test for the tap
+  # that went silent on macOS 26 while the Mac still played (scripts/macos/scribe-audio-tap.swift in the source repo)
   afplay "$CALL_DIR/system.wav" > "$OUT/play-system.log" 2>&1 &
   p2=$!
   sleep 15; shot 71-real-call-playing
