@@ -209,6 +209,14 @@ case "key":
   let code = CGKeyCode(Int(args[2])!)
   let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true); down?.flags = flags; post(down)
   let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false); up?.flags = flags; post(up)
+case "hold":
+  // desk hold <keycode> <alt> <seconds>: a key held with Option, as push to talk is
+  let code = CGKeyCode(Int(args[2])!)
+  let alt = CGEvent(keyboardEventSource: nil, virtualKey: 58, keyDown: true); alt?.flags = .maskAlternate; post(alt)
+  let kd = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true); kd?.flags = .maskAlternate; post(kd)
+  usleep(UInt32(Double(args[4])! * 1_000_000))
+  let ku = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false); ku?.flags = .maskAlternate; post(ku)
+  let off = CGEvent(keyboardEventSource: nil, virtualKey: 58, keyDown: false); off?.flags = []; post(off)
 case "diag":
   // what Accessibility shows of Scribe right now: set results, then element counts by role
   _ = collect(); usleep(1_500_000); roles = [:]

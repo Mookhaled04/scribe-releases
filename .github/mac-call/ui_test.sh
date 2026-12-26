@@ -1,6 +1,6 @@
 #!/bin/bash
 # The Mac UI tests, run on the installed app through its real windows:
-#   onboarding  sign in, then First Light: setup, the practice call and its notes, speech files downloaded
+#   onboarding  sign in, then the first run: name to voice, what a Mac asks, your first call, writing by talking
 #   call        Start meeting in the overlay with a recorded two-person call, then the transcript
 #   settings    every Settings page, Recording > Detect meeting calls (the meeting apps' icons) included
 #   model       Settings > Transcript > Speech model: switch to the other model; its download runs
@@ -110,52 +110,117 @@ onboarding)
   for try in 1 2 3; do
     # Safari asks "Do you want to allow this website to open Scribe?": a person presses Allow
     DESK_ONLY=com.apple.Safari "$DESK" syspress 'Allow' 30 > /dev/null 2>&1 && log 'allowed the browser to open Scribe'
-    if "$DESK" has 'Download and continue*' 60 > /dev/null 2>&1; then signed=1; break; fi
+    if "$DESK" has 'What should Scribe call you?' 60 > /dev/null 2>&1; then signed=1; break; fi
     log "sign-in not finished after try $try"; shot "sign-in-wait-$try"
     osascript -e 'quit app "Safari"' 2>/dev/null; sleep 2; open "$APP"; sleep 2
-    "$DESK" has 'Download and continue*' 5 > /dev/null 2>&1 && { signed=1; break; }
+    "$DESK" has 'What should Scribe call you?' 5 > /dev/null 2>&1 && { signed=1; break; }
     optional 'Open it again' 10
   done
   # a sheet left open stops a polite quit; make sure the browser is gone
   osascript -e 'quit app "Safari"' 2>/dev/null; sleep 2; killall Safari 2>/dev/null; open "$APP"
-  # First Light since 0.4.0: one setup step (speech files and mic), then Ready
-  waitfor 'Download and continue*' 30 first-light || exit 1
-  shot 02-first-light
-  # no microphone on the runner: the check reports what it found, and the step goes on without it
-  optional 'Listen' 10
-  # a new Mac asks once whether Scribe may use the microphone
-  sysallow onboarding-microphone 20
-  sleep 6; shot 03-mic-check
-  press 'Download and continue*' 30 download || exit 1
-  waitfor 'You’re ready.|You'"'"'re ready.' 60 ready || exit 1
-  sleep 3; shot 04-ready
-  # the practice call is optional in the app; here it shows the overlay at work
-  press 'Try a practice call' 30 practice || exit 1
-  # a press while the page still settles after the download lands below the button: press again
-  for i in 1 2; do
-    sleep 4; "$DESK" has 'Try a practice call' 2 > /dev/null 2>&1 || break
-    "$DESK" press 'Try a practice call' 10 > /dev/null 2>&1 && log "pressed 'Try a practice call' again (try $((i + 1)))"
-  done
-  sleep 3; shot 05-practice
-  # Try a practice call starts playing it; Play the sample call shows only on a replay
-  optional 'Play the sample call' 5
-  sleep 15; shot 06-practice-playing
-  # your line: "I'm ready" listens; with no microphone it hears nothing and offers "Skip my turn"
-  press 'I’m ready|I'"'"'m ready' 180 your-turn || exit 1
-  sleep 3; shot 07-practice-your-turn
-  press 'Skip my turn' 60 skip-turn || exit 1
-  sleep 4; shot 08-turn-skipped
-  press 'Ask*' 120 ask || exit 1
-  sleep 12; shot 09-practice-answer
-  press 'End the call' 120 end-practice || exit 1
-  waitfor 'Your notes are ready.' 90 notes || exit 1
-  sleep 4; shot 10-notes
-  press 'Continue' 60 notes-continue || exit 1
-  # the speech files download in the background; "Start your first call" shows once they are in
-  waitfor 'Start your first call' 1500 download-done || exit 1
-  sleep 3; shot 11-ready
-  press 'Open Space' 30 open-space || exit 1
-  sleep 8; shot 12-space
+
+  # The first run since 0.5.0-daybreak.3: your name, face, languages and calls, then your voice. The
+  # test speaks into the virtual microphone, so Scribe hears real words.
+  V="$OUT/voice"; mkdir -p "$V"
+  line() { say -o "$V/$1.wav" --file-format=WAVE --data-format=LEI16@48000 "$2"; }
+  line hi 'Hi Scribe, good morning.'
+  line call 'I have to send the new prices to Mona before Friday.'
+  line write 'Hello Mona, here are the new prices.'
+  speak() { AUDIODEV="BlackHole 2ch" play -q "$V/$1.wav" pad 0.3 0.6 > "$OUT/play-$1.log" 2>&1; }
+
+  waitfor 'What should Scribe call you?' 30 name || exit 1
+  sleep 2; shot 02-name
+  press 'Your name' 10 name-field || exit 1
+  sleep 1; osascript -e 'tell application "System Events" to keystroke "a" using command down' -e 'tell application "System Events" to keystroke "Nour"'
+  # the speech files come beside it: Pause and Resume, then all of them, so the call has words
+  if "$DESK" press 'Pause' 20 > /dev/null 2>&1; then
+    sleep 3; shot 03-files-paused; press 'Resume' 20 files-resume || exit 1
+    sleep 4; shot 04-files-going-on
+  else log 'no Pause button: the speech files were quicker'; fi
+  # its words sit inside a progress bar, which Accessibility reads as one: done is when Pause has gone
+  for i in $(seq 1 150); do "$DESK" has 'Pause|Resume|Try again' 1 > /dev/null 2>&1 || break; sleep 9; done
+  if "$DESK" has 'Pause|Resume|Try again' 1 > /dev/null 2>&1; then log 'FAILED: the speech files did not finish'; shot fail-speech-files; exit 1; fi
+  shot 04-files-ready
+  press 'Next' 20 name-next || exit 1
+  waitfor 'Is this you?' 20 face || exit 1; sleep 1; press 'Face 3' 10 face-pick; sleep 2; shot 05-face
+  press 'That’s me' 10 face-next || exit 1
+  waitfor 'What do you speak in your calls?' 20 languages || exit 1; sleep 1; shot 06-languages
+  press 'Next' 10 languages-next || exit 1
+  waitfor 'What calls do you have?' 20 kinds || exit 1; sleep 2; shot 07-kinds
+  press 'Skip' 20 kinds-skip || exit 1
+
+  waitfor 'Now say hi' 20 say-hi || exit 1
+  sysallow onboarding-microphone 20       # a new Mac asks once whether Scribe may use the microphone
+  if "$DESK" has 'I can’t hear you' 3 > /dev/null 2>&1; then shot 08-mic-blocked; press 'Try again' 10 mic-again; fi
+  sleep 3; shot 08-say-hi
+  for i in 1 2 3; do speak hi; "$DESK" has 'Next' 12 > /dev/null 2>&1 && break; log "not heard yet (try $i)"; done
+  shot 09-heard-you
+  press 'Next' 10 hi-next || exit 1
+
+  # what a Mac asks: the sound of the call, and typing into other apps
+  if "$DESK" has 'Two things your Mac asks|One thing your Mac asks' 15 > /dev/null 2>&1; then
+    sleep 1; shot 10-mac-asks
+    press 'Allow' 10 hear-allow || exit 1
+    sysallow onboarding-system-audio 15
+    if "$DESK" has 'On' 45 > /dev/null 2>&1; then log 'MAC SOUND: heard the two notes, On'; echo 'onboarding sound: On' >> "$OUT/permissions.txt"
+    else
+      log 'MAC SOUND: not heard'; echo 'onboarding sound: not heard' >> "$OUT/permissions.txt"; shot 11-sound-not-heard
+      press 'Open settings' 5 sound-settings && { sleep 5; shot 11-sound-settings; "$DESK" systree > "$OUT/tree/11-sound-settings.system.txt" 2>&1; osascript -e 'quit app "System Settings"' 2>/dev/null; sleep 2; }
+    fi
+    shot 11-after-sound
+    # Accessibility: macOS shows its own card, then the switch is in System Settings
+    if "$DESK" has 'Write for you' 3 > /dev/null 2>&1 && press 'Allow' 10 write-allow; then
+      sleep 4; shot 12-accessibility-prompt; "$DESK" systree > "$OUT/tree/12-accessibility-prompt.system.txt" 2>&1
+      "$DESK" syspress 'Deny|Not Now' 5 > /dev/null 2>&1 && sleep 1
+      press 'Open settings' 10 accessibility-settings && { sleep 6; shot 13-accessibility-settings; "$DESK" systree > "$OUT/tree/13-accessibility-settings.system.txt" 2>&1; }
+      # which list the button opened, and what Scribe calls it
+      log "SETTINGS TITLE: $(osascript -e 'tell application "System Events" to get name of window 1 of process "System Settings"' 2>&1 | head -1)"
+      log "SCRIBE SAYS: $("$DESK" tree | grep -o 'Turn on Scribe under[^	]*' | head -1)"
+      osascript -e 'quit app "System Settings"' 2>/dev/null
+      # the switch needs the owner's password: write what it writes
+      DR="$(codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => //p')"
+      printf '%s' "$DR" | csreq -r- -b "$OUT/a.csreq" && HEX="$(xxd -p "$OUT/a.csreq" | tr -d '\n')"
+      sudo sqlite3 '/Library/Application Support/com.apple.TCC/TCC.db' "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, flags) VALUES ('kTCCServiceAccessibility', 'com.meetscribe.hud', 0, 2, 3, 1, X'$HEX', 0);" 2>&1 | tee -a "$OUT/ui-$phase.log"
+      sudo killall tccd 2>/dev/null; killall tccd 2>/dev/null
+    fi
+    if "$DESK" has 'Next' 20 > /dev/null 2>&1; then log 'MAC PAGE: both on'; shot 14-mac-both; press 'Next' 5 mac-next || exit 1
+    else log 'MAC PAGE: gone on without all of it'; shot 14-mac-not-both; press 'Not now' 10 mac-not-now || exit 1; fi
+  fi
+
+  # the call: he rings, you answer and talk, he gets it, you end it
+  waitfor 'Scribe is calling you' 40 ring || exit 1; sleep 1; shot 15-ring
+  press 'Answer' 10 answer || exit 1
+  sleep 4; shot 16-call
+  for i in 1 2; do speak call; "$DESK" has 'Got it. Press End*' 30 > /dev/null 2>&1 && break; log "no answer yet (try $i)"; done
+  waitfor 'Got it. Press End*' 10 got-it || exit 1
+  sleep 2; shot 17-got-it
+  press 'End' 10 end || exit 1
+  waitfor 'Your first call' 30 first-call || exit 1
+  sleep 3; shot 18-first-call
+  log "FIRST CALL WORDS: $("$DESK" tree | grep -i -m1 'prices' | cut -f2)"
+  press 'Play what*' 10 play-first-call; sleep 1; shot 19-first-call-playing; sleep 4
+
+  # writing by talking, in an app that is open
+  echo > "$OUT/note.txt"; open -a TextEdit "$OUT/note.txt"; sleep 4
+  press 'Write it by talking' 15 write-by-talking || exit 1
+  sleep 3; shot 20-apps
+  if "$DESK" has 'Pick one to try it in*|Scribe writes in any app*' 5 > /dev/null 2>&1 && press 'TextEdit' 10 pick-textedit; then
+    sleep 6; screencapture -x "$OUT/shots/21-away.png"
+    log "IN FRONT: $(osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>&1)"
+    (sleep 1.2; speak write) & "$DESK" hold 49 alt 6; wait
+    sleep 8; screencapture -x "$OUT/shots/22-written.png"
+    log "TEXTEDIT: $(osascript -e 'tell application "System Events" to get value of text area 1 of scroll area 1 of window 1 of process "TextEdit"' 2>&1 | head -2)"
+    if "$DESK" has 'You wrote that with your voice' 40 > /dev/null 2>&1; then
+      sleep 2; shot 23-you-wrote-that; log 'DICTATION IN THE FIRST RUN: worked'
+      press 'Next' 10 wrote-next || exit 1
+    else log 'DICTATION IN THE FIRST RUN: nothing came back'; shot 23-nothing-written; press 'Later' 10 away-later || exit 1; fi
+  else
+    log 'no app page (typing is still off)'; optional 'Not now' 3; optional 'Later' 3
+  fi
+  waitfor 'That is all of it*' 30 last || exit 1; sleep 1; shot 24-last
+  press 'Open Scribe' 10 open-scribe || exit 1
+  sleep 6; shot 25-home
+  osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null
   log 'ONBOARDING PASSED'
   ;;
 call)

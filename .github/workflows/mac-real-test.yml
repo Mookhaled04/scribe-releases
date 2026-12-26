@@ -7,8 +7,8 @@
 # ran on runners with none. After each test, alive.sh fails the run if Scribe is not running or
 # macOS wrote a crash report for it.
 #
-#   1 onboarding  sign in (local test cloud), First Light, the practice call, the speech files
-#                 downloaded with the app's own button
+#   1 onboarding  sign in (local test cloud), the first run with a real voice: speech files, what a
+#                 Mac asks, the first call, writing in TextEdit by talking
 #   2 call        Start meeting in the overlay with a recorded two-person call; transcript vs script
 #   3 settings    every Settings page, Recording > Detect meeting calls included
 #   4 model       Settings > Transcript > Speech model: switch to the other model (Nano or Standard),
@@ -23,7 +23,7 @@
 #  10 detect      meeting detection switched on in Settings, a stand-in Zoom call starts, Scribe offers
 #                 to record
 #
-# Both speech models end up downloaded through the app: First Light fetches the recommended one,
+# Both speech models end up downloaded through the app: the first run fetches the recommended one,
 # test 4 the other, and test 4 ends by checking the menu shows both on the computer. The screen is
 # recorded as a real video (record.sh: macOS's own recorder), kept as real-app.mp4.
 #
@@ -263,7 +263,7 @@ jobs:
           sleep 20
           bash tools/.github/mac-call/alive.sh 'launch (meeting apps installed)'
 
-      - name: '1 Onboarding: sign in, First Light, speech files'
+      - name: '1 Onboarding: sign in, the first run'
         id: onboarding
         run: bash tools/.github/mac-call/ui_test.sh onboarding && bash tools/.github/mac-call/alive.sh onboarding
 
