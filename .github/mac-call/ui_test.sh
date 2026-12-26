@@ -394,7 +394,9 @@ realcall)
   sleep 6
   AUDIODEV="BlackHole 2ch" play -q "$CALL_DIR/mic.wav" > "$OUT/play-mic.log" 2>&1 &
   p1=$!
-  AUDIODEV="BlackHole 16ch" play -q "$CALL_DIR/system.wav" > "$OUT/play-system.log" 2>&1 &
+  # the other side through macOS's own player, as a meeting app's sound is: on macOS 15 and 26 the tap drops
+  # parts of what sox plays while the speakers still play all of it, and nothing of what afplay plays
+  afplay "$CALL_DIR/system.wav" > "$OUT/play-system.log" 2>&1 &
   p2=$!
   sleep 15; shot 71-real-call-playing
   wait $p1 $p2
