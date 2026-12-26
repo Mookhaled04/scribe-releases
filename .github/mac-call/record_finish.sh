@@ -4,7 +4,7 @@
 set -u
 V="$1"; OUTV="$2"
 touch "$V/stop"
-# the piece being recorded ends by itself within 2 minutes (screencapture); ffmpeg stops on q
+# the piece being recorded ends by itself within a minute (screencapture); ffmpeg stops on q
 for i in $(seq 1 150); do { [ -f "$V/finished" ] || ! pgrep -f 'screencapture -v|ffmpeg -hide_banner' > /dev/null; } && break; sleep 1; done
 echo "recorded files:"; ls -la "$V" | grep -E 'part-|\.jpg' | head -40
 cat "$V/record.log" 2>/dev/null | tail -20

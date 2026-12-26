@@ -501,7 +501,9 @@ dictate)
   heard() { echo "$1" | tr 'A-Z' 'a-z' | grep -qE 'mona|prices|friday|morning'; }
   # the first run already let Scribe type: take that back, as a person can, and open Scribe again
   quit_app || exit 1
+  bash "$TOOLS/film_hold.sh" on
   sudo tccutil reset Accessibility com.meetscribe.hud 2>&1 | tee -a "$OUT/ui-$phase.log"
+  sleep 2; bash "$TOOLS/film_hold.sh" off
   bash "$TOOLS/launch.sh"; sleep 12
   settings || exit 1
   press 'AXButton:Dictation' 20 dictation || exit 1
