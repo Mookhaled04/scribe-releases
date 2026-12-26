@@ -12,7 +12,7 @@ def show(name, x, rate):
     c = np.correlate(np.minimum(got, .2), np.minimum(ref, .2), 'valid'); k = int(np.argmax(c)); g = got[k:k + len(ref)]; on = ref > .02
     print(f"{name}: speech {on.sum()/20:.1f} s, lost {(on & (g < .0005)).sum()/20:.2f} s, peak {np.abs(x).max():.2f}")
     print('  ref ' + ''.join('#' if x > .02 else '.' for x in ref[::3])); print('  got ' + ''.join('#' if x > .02 else '.' for x in g[::3]))
-for n in ('1-sox-notap', '2-sox-tap', '3-afplay-tap', '4-afplay-devicetap'):
+for n in [f'{k}-{w}' for w in ('sox', 'afplay', 'engine') for k in (1, 2, 3)]:
     try:
         f = wave.open(f'{P}/{n}-loop.wav'); show(n + ' SPEAKER', np.frombuffer(f.readframes(f.getnframes()), np.int16).astype(np.float32).reshape(-1, f.getnchannels()).max(1) / 32768, f.getframerate())
     except Exception as e: print(n, 'speaker', repr(e))
