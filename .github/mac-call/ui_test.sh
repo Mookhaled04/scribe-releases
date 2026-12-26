@@ -66,11 +66,11 @@ quit_app() {
 transcripts() { ls "$DATA"/calls/*/outputs/transcript.md "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | wc -l | tr -d ' '; }
 newest_call() { # newest_call [a file: only calls made after it]
   local d
-  for d in $(ls -td "$DATA"/calls/*/ "$DATA"/meetings/*/ 2>/dev/null); do
+  while IFS= read -r d; do
     [ -f "$d/manifest.json" ] || continue
     [ -z "${1:-}" ] || [ "$d" -nt "$1" ] || continue
     echo "${d%/}"; return 0
-  done
+  done < <(ls -td "$DATA"/calls/*/ "$DATA"/meetings/*/ 2>/dev/null)
 }
 # A call as a person starts it: New meeting in Scribe, then Record on the island. The call opens in
 # the side panel by itself. Builds where the side panel was off open the overlay's Start meeting.

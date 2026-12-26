@@ -245,7 +245,7 @@ jobs:
           # the newest call's final transcript, or its own transcript while the final one waits for Scribe Cloud
           # calls live in calls/ since storage v4, in meetings/ before it
           M=""; T=""
-          for d in $(ls -td "$DATA"/calls/*/ "$DATA"/meetings/*/ 2>/dev/null); do [ -f "$d/manifest.json" ] && { M="${d%/}"; break; }; done
+          while IFS= read -r d; do [ -f "$d/manifest.json" ] && { M="${d%/}"; break; }; done < <(ls -td "$DATA"/calls/*/ "$DATA"/meetings/*/ 2>/dev/null)
           if [ -s "$M/outputs/transcript.md" ]; then T="$M/outputs/transcript.md"
           elif [ -s "$M/transcripts/live.txt" ] && grep -q '"cloud_failed"\|"cloud_pending"' "$M/manifest.json" 2>/dev/null; then T="$M/transcripts/live.txt"; fi
           [ -n "$T" ] || { echo "::error::$1: no transcript"; exit 1; }
