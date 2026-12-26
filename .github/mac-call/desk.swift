@@ -23,9 +23,11 @@ let args = CommandLine.arguments
 func post(_ e: CGEvent?) { e?.post(tap: .cghidEventTap); usleep(60_000) }
 
 func click(_ p: CGPoint) {
-  post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left))
-  post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left))
-  post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left))
+  for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+    let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)
+    e?.flags = []   // a plain click: after a Cmd+Shift shortcut macOS gave the next clicks those keys too
+    post(e)
+  }
 }
 
 func attr(_ el: AXUIElement, _ name: String) -> AnyObject? {
@@ -235,7 +237,7 @@ case "key":
   }
   let code = CGKeyCode(Int(args[2])!)
   let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true); down?.flags = flags; post(down)
-  let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false); up?.flags = flags; post(up)
+  let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false); up?.flags = []; post(up)   // every key is up again
 case "hold":
   // desk hold <keycode> <cmd,shift,alt> <seconds>: the key goes down, repeats as a held key does, and comes up
   var held: CGEventFlags = []
@@ -248,7 +250,7 @@ case "hold":
   let until = Date().addingTimeInterval(Double(args[4])!)
   func send(_ down: Bool, _ again: Bool) {
     let e = CGEvent(keyboardEventSource: nil, virtualKey: holdCode, keyDown: down)
-    e?.flags = held
+    e?.flags = down ? held : []
     if again { e?.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
     e?.post(tap: .cghidEventTap)
   }
