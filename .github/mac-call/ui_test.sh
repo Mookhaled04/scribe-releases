@@ -1,10 +1,10 @@
 #!/bin/bash
 # The Mac UI tests, run on the installed app through its real windows:
 #   onboarding  sign in, then the first run: name to voice, what a Mac asks, your first call, writing by talking
-#   call        Start meeting in the overlay with a recorded two-person call, then the transcript
+#   call        New meeting, Record on the island, with a recorded two-person call in the side panel,
+#               then the transcript
 #   settings    every Settings page, Recording > Detect meeting calls (the meeting apps' icons) included
-#   model       Settings > Transcript > Speech model: switch to the other model; its download runs
-#               from the menu and the top bar pill says when it is ready
+#   model       Settings > Models: switch to the other model and wait for its download
 #   relaunch    quit Scribe, open it again, and the Space comes back
 # Each step keeps a screenshot and the Accessibility tree (every labelled element on screen).
 #   share       Hide from screen share: is the overlay in a ScreenCaptureKit capture with it on?
@@ -29,7 +29,7 @@ onscreen() {
 }
 press() { # press <label> <seconds> <step name>
   if out="$("$DESK" press "$1" "$2")"; then log "$out"; return 0; fi
-  log "FAILED: no '$1' within $2 s ($3)"; shot "fail-$3"; onscreen "$3"; return 1
+  log "FAILED: no '$1' within $2 s ($3): $out"; shot "fail-$3"; onscreen "$3"; return 1
 }
 waitfor() { # waitfor <label> <seconds> <step name>
   if out="$("$DESK" has "$1" "$2")"; then log "$out"; return 0; fi
@@ -62,7 +62,31 @@ quit_app() {
   for i in $(seq 1 60); do ps -axo command | grep -F "$EXE" | grep -v -e grep -e '--type=' > /dev/null || return 0; sleep 1; done
   log 'FAILED: Scribe did not quit within 60 s'; shot fail-quit; return 1
 }
-transcripts() { ls "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | wc -l | tr -d ' '; }
+# calls live in calls/ since storage v4, in meetings/ before it
+transcripts() { ls "$DATA"/calls/*/outputs/transcript.md "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | wc -l | tr -d ' '; }
+newest_call() { # newest_call [a file: only calls made after it]
+  local d
+  while IFS= read -r d; do
+    [ -f "$d/manifest.json" ] || continue
+    [ -z "${1:-}" ] || [ "$d" -nt "$1" ] || continue
+    echo "${d%/}"; return 0
+  done < <(ls -td "$DATA"/calls/*/ "$DATA"/meetings/*/ 2>/dev/null)
+}
+# A call as a person starts it: New meeting in Scribe, then Record on the island. The call opens in
+# the side panel by itself. Builds where the side panel was off open the overlay's Start meeting.
+start_call() { # start_call <step name>
+  space
+  "$DESK" has 'Search settings' 2 > /dev/null 2>&1 && "$DESK" press Close 5 > /dev/null 2>&1 && { log 'closed Settings'; sleep 1; }
+  "$DESK" press 'Show overlay*' 2 > /dev/null 2>&1 && { log 'the overlay was hidden: shown again'; sleep 3; }
+  press 'New meeting*' 60 "$1-new" || return 1
+  sleep 1; shot "$1-start-card"
+  press 'Record|Start meeting' 30 "$1-record"
+}
+# End, and the question it asks (both looks of it)
+end_call() { # end_call <step name>
+  press 'End the call|End meeting' 20 "$1-1" || return 1
+  sleep 1; press 'End call|End meeting' 5 "$1-2"
+}
 # the overlay as a person finds it: open already, folded to the island at the top (click it), or
 # hidden (⇧⌘H). ⇧⌘H on the folded island hides it instead, so the island is clicked first.
 overlay() {
@@ -77,17 +101,17 @@ overlay() {
   done
   return 1
 }
-# the consent card slides up after Start meeting: let it settle before pressing (a click 1 s in
+# the one-time notice slides in after Record or Start meeting: let it settle before pressing (a click 1 s in
 # landed where the button had been), then make sure the call started, pressing again if needed
 consent() { # consent <required 0|1>
-  local i
+  local i OK='I understand, record|I understand, start'
   for i in 1 2 3; do
-    "$DESK" has 'I understand, start' 4 > /dev/null 2>&1 || break
-    sleep 1.5; "$DESK" press 'I understand, start' 3 > /dev/null 2>&1 && log "pressed 'I understand, start' (try $i)"
+    "$DESK" has "$OK" 4 > /dev/null 2>&1 || break
+    sleep 1.5; "$DESK" press "$OK" 3 > /dev/null 2>&1 && log "pressed the recording notice (try $i)"
     sleep 2
   done
-  if "$DESK" has 'I understand, start' 2 > /dev/null 2>&1; then log "FAILED: the consent card is still open"; shot fail-consent; return 1; fi
-  "$DESK" has 'End meeting|End' 20 > /dev/null 2>&1 && return 0
+  if "$DESK" has "$OK" 2 > /dev/null 2>&1; then log "FAILED: the consent card is still open"; shot fail-consent; return 1; fi
+  "$DESK" has 'End the call|End meeting|End' 20 > /dev/null 2>&1 && return 0
   [ "$1" = 1 ] && { log "FAILED: the call did not start"; shot fail-call-start; return 1; }
   return 0
 }
@@ -224,12 +248,8 @@ onboarding)
   log 'ONBOARDING PASSED'
   ;;
 call)
-  # the overlay: shown with Cmd+Shift+H if it is hidden
-  before="$(ls "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | wc -l | tr -d ' ')"
-  # Settings (left open by the model switch) can cover it: fold Space first, then open the overlay
-  if ! "$DESK" has 'Start meeting' 6 > /dev/null 2>&1; then "$DESK" press Minimize 3 > /dev/null 2>&1 && sleep 1; overlay; fi
-  shot 20-overlay
-  press 'Start meeting' 60 start || exit 1
+  before="$(transcripts)"
+  start_call 20-call || exit 1
   # the first recording asks once; later ones start straight away
   consent 1 || exit 1
   sleep 10; shot 21-call-starting
@@ -238,8 +258,8 @@ call)
   # transcript while the final one waits for Scribe Cloud (the test cloud has no model key)
   got=""
   for i in $(seq 1 120); do
-    if [ "$(ls "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | wc -l | tr -d ' ')" -gt "$before" ]; then got=final; break; fi
-    M="$(ls -td "$DATA"/meetings/*/ 2>/dev/null | head -1)"; M="${M%/}"
+    if [ "$(transcripts)" -gt "$before" ]; then got=final; break; fi
+    M="$(newest_call)"
     if [ -n "$M" ] && [ "$i" -ge 24 ] && [ ! -s "$M/outputs/transcript.md" ] && [ -s "$M/transcripts/live.txt" ]        && grep -q '"cloud_failed"\|"cloud_pending"' "$M/manifest.json" 2>/dev/null; then
       got=live; log 'the final transcript waits for Scribe Cloud; checking the call transcript Scribe shows'; break
     fi
@@ -254,10 +274,15 @@ settings)
   settings || exit 1
   sleep 3; shot 30-settings
   failed=0
-  for row in Appearance Recording Notifications Transcript Summary Privacy Storage Vision 'Wake word' People Projects Calendar Connectors About; do
+  for row in Appearance Recording Notifications Transcript Notes Privacy Storage Models 'Wake word' People Projects Calendar Connectors About; do
     name="$(echo "$row" | tr ' A-Z' '-a-z')"
-    if press "$row" 20 "settings-$name"; then sleep 3; shot "31-settings-$name"
-    else case "$row" in Recording|Transcript|Storage|About) failed=1 ;; esac; fi
+    # a Pro page's row is read with its tag ("Connectors Pro")
+    if press "$row|$row Pro" 20 "settings-$name"; then
+      sleep 3; shot "31-settings-$name"
+      # the page that opened is the one asked for: its title, right of the list
+      page="$(awk -F'	' '$1 == "AXStaticText" || $1 == "AXHeading" {split($3, r, " "); if (r[1] > 270 && r[1] < 300 && r[2] < 130) {print $2; exit}}' "$OUT/tree/31-settings-$name.txt")"
+      [ "$page" = "$row" ] || { log "FAILED: $row opened \"$page\""; failed=1; }
+    else failed=1; fi
     # Recording holds Detect meeting calls: the meeting apps with their icons (Zoom, Teams, Slack and
     # Discord are installed on this runner; reading their icons quit 0.5.0-daybreak.1 at launch)
     if [ "$row" = Recording ]; then
@@ -269,46 +294,34 @@ settings)
   ;;
 model)
   settings || exit 1
-  press 'Transcript' 20 transcript || exit 1
-  waitfor 'Speech model' 30 speech-model || exit 1
+  # Settings > Models since 2026-12: a row for each model, with In use, Download or Use this beside it
+  press 'Models' 20 models || exit 1
+  waitfor 'In use|Next call' 30 speech-model || exit 1
   sleep 2; shot 40-speech-model
-  # the picker's button is named by the chosen model; switch to the other one
-  # (the tree's role is AXPopUpButton, labelled exactly Nano or Standard)
-  cur="$(awk -F'	' '$1 == "AXPopUpButton" && ($2 == "Nano" || $2 == "Standard") {print $2; exit}' "$OUT/tree/40-speech-model.txt")"
-  [ -n "$cur" ] || { log 'FAILED: no speech model picker (Nano or Standard) on the page'; shot fail-model-picker; exit 1; }
+  # the model in use is the name on the same row as "In use"
+  cur="$(awk -F'	' '{split($3, r, " ")} $2 == "In use" || $2 == "Next call" {on = r[2]} $1 == "AXStaticText" && ($2 == "Nano" || $2 == "Standard") {y[$2] = r[2]}
+    END {for (n in y) {d = y[n] - on; if (d < 0) d = -d; if (best == "" || d < least) {best = n; least = d}} print best}' "$OUT/tree/40-speech-model.txt")"
+  [ -n "$cur" ] || { log 'FAILED: no Nano or Standard on the Models page'; shot fail-model-picker; exit 1; }
   if [ "$cur" = Nano ]; then want=Standard; else want=Nano; fi
   log "speech model now $cur, switching to $want"
   echo "$want" > "$OUT/model-wanted.txt"
-  press "$cur" 20 open-model-menu || exit 1
-  sleep 2; shot 41-model-menu
-  press "$want*" 20 pick-model || exit 1
+  # the model not on this Mac is the only one with a Download
+  press 'Download' 20 pick-model || exit 1
   # a less accurate model asks first
   optional "Use $want" 10
   sleep 5; shot 42-model-downloading
-  # The model menu says how the download goes: a size or percent while it runs, then "In use" (the
-  # overlay's own notice is folded away with the overlay, so read the menu, as a person in Settings would)
+  # a percent and Pause while it runs; then nothing left to download, and Use this on the other model
   ready=0
   for i in $(seq 1 120); do
-    "$DESK" tree > "$OUT/tree/model-poll.txt" 2>/dev/null
-    row="$(awk -F'	' -v w="$want" '$1 == "AXMenuItem" && index($2, w) == 1 {print $2; exit}' "$OUT/tree/model-poll.txt")"
-    if [ -z "$row" ]; then "$DESK" press "$want" 5 > /dev/null 2>&1 || "$DESK" press "$cur" 5 > /dev/null 2>&1; sleep 2; continue; fi
-    [ $((i % 8)) = 1 ] && log "model menu: $row"
-    case "$row" in *"In use"*|*Downloaded*) ready=1; break;; esac
-    if "$DESK" has 'Speech model download stopped' 1 > /dev/null 2>&1; then log "FAILED: the $want download stopped"; shot fail-model-stopped; exit 1; fi
+    "$DESK" tree "$OUT/tree/model-poll.txt" 2>/dev/null
+    row="$(awk -F'	' '$2 ~ /^[0-9]+%( |$)/ || $2 == "Starting" || $2 == "In use" || $2 == "Next call" {printf "%s; ", $2}' "$OUT/tree/model-poll.txt")"
+    [ $((i % 8)) = 1 ] && log "models: $row"
+    if grep -q "	Use this	" "$OUT/tree/model-poll.txt" && ! grep -q -E '^AXButton	(Download|Pause|Resume)	' "$OUT/tree/model-poll.txt"; then ready=1; break; fi
+    if "$DESK" has 'Speech model download stopped*' 1 > /dev/null 2>&1; then log "FAILED: the $want download stopped"; shot fail-model-stopped; exit 1; fi
     sleep 15
   done
   [ "$ready" = 1 ] || { log "FAILED: $want not ready within 30 minutes ($row)"; shot fail-model-download; exit 1; }
-  log "model menu: $row"
   shot 43-model-done
-  if "$DESK" has 'Speech model download stopped' 2 > /dev/null; then log "FAILED: the $want download stopped"; exit 1; fi
-  press Transcript 20 transcript-again; sleep 3; shot 44-model-in-place
-  # both models are on the computer now: neither row offers a download (its size) any more
-  press "$want" 20 reopen-model-menu || exit 1
-  sleep 2; shot 45-both-models
-  if grep -E '(Nano|Standard)' "$OUT/tree/45-both-models.txt" | grep -q -E '[0-9.]+ (GB|MB)'; then
-    log 'FAILED: a speech model still shows a download'; grep -E '(Nano|Standard)' "$OUT/tree/45-both-models.txt" | tee -a "$OUT/ui-$phase.log"; exit 1
-  fi
-  "$DESK" key 53; sleep 1
   log 'BOTH SPEECH MODELS DOWNLOADED'
   log "MODEL SWITCHED TO $want"
   ;;
@@ -317,7 +330,8 @@ share)
   # Teams and Meet in Chrome use) and by screencapture: Hide off, Hide on (Cmd+Shift+S), overlay gone
   # (Cmd+Shift+H). share_check.py compares the overlay's windows across them.
   S="$OUT/share"; mkdir -p "$S"
-  overlay; sleep 2; shot 60-share-overlay
+  "$DESK" has 'Scribe, collapsed' 4 > /dev/null 2>&1 || overlay   # the folded island counts: it is what a call shows
+  sleep 2; shot 60-share-overlay
   cap() { "$SHOT" "$S/$1-sck.png" > "$S/$1-sck.txt" 2>&1; screencapture -x "$S/$1-sc.png"; "$DESK" sharing Scribe > "$S/$1-windows.txt"; log "captured $1: $(cat "$S/$1-sck.txt")"; }
   cap off
   "$DESK" key 1 cmd,shift; sleep 3; shot 61-share-hide-on
@@ -344,23 +358,23 @@ permissions)
   quit_app || exit 1
   sleep 3
   bash "$TOOLS/launch.sh"
-  sleep 12; overlay; shot 65-before-real-start
-  press 'Start meeting' 60 real-start || exit 1
+  sleep 12; shot 65-before-real-start
+  start_call 65-real || exit 1
   consent 0
   sysallow call-microphone 20
   sysallow call-screen-and-audio 20
   sleep 8; shot 66-real-call-first-seconds
   "$DESK" tree "$OUT/tree/66-real-call.txt"
-  press 'End meeting' 20 end-1; sleep 1; press 'End meeting' 5 end-2
+  end_call end
   sleep 10; shot 67-after-first-real-call
   log 'PERMISSIONS RECORDED'
   ;;
 realcall)
   # The test call played into the virtual microphone (BlackHole 2ch: your side) and the speakers
-  # (BlackHole 16ch: the other side), recorded the real way: Start meeting, End meeting.
+  # (BlackHole 16ch: the other side), recorded the real way, as a person starts and ends a call.
   touch "$OUT/realcall.start"
-  overlay; shot 70-real-call-before
-  press 'Start meeting' 60 realcall-start || exit 1
+  shot 70-real-call-before
+  start_call 70-realcall || exit 1
   consent 1 || exit 1
   sysallow realcall 8
   sleep 6
@@ -371,14 +385,14 @@ realcall)
   sleep 15; shot 71-real-call-playing
   wait $p1 $p2
   sleep 6; shot 72-real-call-played
-  press 'End meeting' 20 realcall-end-1; sleep 1; press 'End meeting' 5 realcall-end-2
+  end_call realcall-end
   call_s=$(( $(date +%s) - $(stat -f %m "$OUT/realcall.start") ))
   # the call's own folder (Scribe may add it to an open meeting as a part): the newest made since start
   # The transcript a person sees: the final one, or the call's own transcript while the final one
   # waits for Scribe Cloud (the test cloud has no model key, so a Cloud call's final pass waits)
   M=""; T=""
   for i in $(seq 1 120); do
-    M="$(find "$DATA/meetings" -mindepth 1 -maxdepth 1 -type d -newer "$OUT/realcall.start" 2>/dev/null | sort | tail -1)"
+    M="$(newest_call "$OUT/realcall.start")"
     if [ -n "$M" ] && [ -s "$M/outputs/transcript.md" ]; then T="$M/outputs/transcript.md"; break; fi
     if [ -n "$M" ] && [ "$i" -ge 24 ] && [ -s "$M/transcripts/live.txt" ] && grep -q '"cloud_failed"\|"cloud_pending"' "$M/manifest.json" 2>/dev/null; then
       T="$M/transcripts/live.txt"; log 'the final transcript waits for Scribe Cloud; checking the call transcript Scribe shows'; break
@@ -421,8 +435,8 @@ detect)
   settings || exit 1
   press Recording 20 recording || exit 1
   sleep 2
-  if ! "$DESK" has 'On for*' 3 > /dev/null; then press 'Detect meeting calls' 20 detect-switch || exit 1; fi
-  waitfor 'On for*' 20 detect-on || exit 1
+  if ! "$DESK" has 'Detect meeting calls On for*|On for*' 3 > /dev/null; then press 'Detect meeting calls' 20 detect-switch || exit 1; fi
+  waitfor 'Detect meeting calls On for*|On for*' 20 detect-on || exit 1
   sleep 2; shot 80-detect-on
   osascript -e 'tell application "System Events" to keystroke "h" using command down' 2>/dev/null
   open -a /Applications/zoom.us.app
@@ -436,6 +450,146 @@ detect)
   osascript -e 'tell application "zoom.us" to quit' 2>/dev/null; pkill -f zoom.us.app/Contents/MacOS/zoom.us
   sleep 8; shot 83-zoom-call-ended
   log 'DETECTION PASSED'
+  ;;
+dictate)
+  # Hold the key, talk, let go: the words go into another app. First without the permission to type (the
+  # words must wait on the clipboard), then with it. Then a call's window is put beside Scribe.
+  WORDS='The quick brown fox jumps over the lazy dog'
+  say -o "$OUT/dictate.wav" --file-format=WAVE --data-format=LEI16@48000 "$WORDS"
+  pad() { "$DESK" syspress 'Deny|Not Now' 3 > /dev/null 2>&1; }
+  textedit() { # a blank document in front, ready to type in
+    osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null; pkill -x TextEdit; sleep 1
+    printf '' > "$OUT/typed-$1.txt"; open -a TextEdit "$OUT/typed-$1.txt"; sleep 4
+  }
+  typed() { DESK_ONLY=com.apple.TextEdit "$DESK" systree | awk -F'\t' '$1 == "AXTextArea" {print $2}'; }
+  talk() { # hold Option+Space while the line plays into the microphone
+    (sleep 1; AUDIODEV="BlackHole 2ch" play -q "$OUT/dictate.wav" > "$OUT/play-dictate.log" 2>&1) &
+    "$DESK" hold 49 alt "${1:-6}"; wait
+  }
+  heard() { echo "$1" | tr 'A-Z' 'a-z' | grep -qE 'quick|brown|fox|lazy'; }
+  settings || exit 1
+  press 'AXButton:Dictation' 20 dictation || exit 1
+  sleep 2; press 'AXCheckBox:Dictation' 20 dictation-on || exit 1
+  sleep 4; sysallow dictation-accessibility 6; pad
+  space; waitfor 'Allow Scribe to type' 20 typing-not-allowed || exit 1
+  shot 90-dictation-not-allowed
+  printf 'before' | pbcopy
+  textedit blocked; talk 6; sleep 1; shot 91-dictated-without-permission
+  for i in $(seq 1 30); do clip="$(pbpaste)"; [ "$clip" != before ] && break; sleep 1; done
+  log "without the permission: clipboard \"$clip\", typed \"$(typed)\""
+  heard "$clip" || { log 'FAILED: the words are not on the clipboard'; shot fail-dictate-clipboard; exit 1; }
+  bash "$TOOLS/../mac-update/grant_tcc.sh" "$(codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => //p')" accessibility | tee -a "$OUT/tcc.txt"
+  space; gone=0
+  for i in $(seq 1 10); do "$DESK" has 'Allow Scribe to type' 1 > /dev/null 2>&1 || { gone=1; break; }; sleep 2; done
+  if [ "$gone" = 1 ]; then log 'the permission was noticed without a restart'
+  else log 'the permission was not noticed by itself: Scribe is opened again'; quit_app || exit 1; sleep 2; bash "$TOOLS/launch.sh"; sleep 12; fi
+  textedit allowed; talk 10
+  for i in $(seq 1 30); do words="$(typed)"; [ -n "$words" ] && break; sleep 1; done
+  shot 92-dictated
+  log "with the permission (10s hold): typed \"$words\""
+  heard "$words" || { log 'FAILED: the words were not typed into TextEdit after 10s hold'; exit 1; }
+  fox_n="$(echo "$words" | tr 'A-Z' 'a-z' | grep -o fox | wc -l | tr -d ' ')"
+  log "typed once after 10s hold: $fox_n time(s)"
+  [ "${fox_n:-0}" -le 1 ] || { log "FAILED: 10s hold repeated the take ($fox_n times)"; exit 1; }
+  # Escape cancels while listening: nothing is typed or pasted into TextEdit
+  printf 'cancel-before' | pbcopy
+  textedit cancelled
+  (sleep 1; AUDIODEV="BlackHole 2ch" play -q "$OUT/dictate.wav" > "$OUT/play-dictate-cancel.log" 2>&1) &
+  p_aud=$!
+  ("$DESK" hold 49 alt 5) &
+  p_hold=$!
+  sleep 2.5
+  "$DESK" key 53
+  wait $p_hold $p_aud
+  sleep 4
+  cancel_words="$(typed)"; cancel_clip="$(pbpaste)"
+  log "after Escape cancel: typed \"$cancel_words\", clipboard \"$cancel_clip\""
+  [ -z "$cancel_words" ] || { log "FAILED: Escape did not cancel dictation (typed \"$cancel_words\")"; shot fail-dictate-escape; exit 1; }
+  [ "$cancel_clip" = 'cancel-before' ] || { log "FAILED: Escape cancel overwrote clipboard (\"$cancel_clip\")"; shot fail-dictate-escape; exit 1; }
+  osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null; pkill -x TextEdit
+  log 'DICTATION PASSED'
+  # the call's window beside Scribe: the stand-in Zoom, during a call (normal, minimized restore, full-screen refusal)
+  start_call 93-beside || exit 1
+  consent 0; sleep 6
+  open -a /Applications/zoom.us.app; sleep 4
+  before="$("$DESK" windows zoom.us | head -1 | cut -f3)"
+  press 'Side panel options|More|More options|Call options' 10 side-menu || exit 1
+  sleep 1; press 'Put the call beside it*' 10 beside || exit 1
+  sleep 4; shot 94-call-beside
+  after="$("$DESK" windows zoom.us | head -1 | cut -f3)"
+  log "the call's window: $before -> $after"
+  [ -n "$after" ] && [ "$before" != "$after" ] || { log 'FAILED: the call window did not move'; end_call beside-end; pkill -f zoom.us.app/Contents/MacOS/zoom.us; exit 1; }
+  # minimized restore: minimize zoom.us to the Dock, then Put the call beside it must bring it back
+  "$DESK" minimize zoom.us || { log 'FAILED: could not minimize zoom.us'; end_call beside-end; pkill -f zoom.us.app/Contents/MacOS/zoom.us; exit 1; }
+  sleep 2
+  min_before="$("$DESK" winstate zoom.us 2>&1)"
+  log "zoom.us after minimize: $min_before"
+  echo "$min_before" | grep -q 'minimized=1' || { log "FAILED: zoom.us did not minimize ($min_before)"; end_call beside-end; pkill -f zoom.us.app/Contents/MacOS/zoom.us; exit 1; }
+  press 'Side panel options|More|More options|Call options' 10 side-menu-min || exit 1
+  sleep 1; press 'Put the call beside it*' 10 beside-min || exit 1
+  sleep 4; shot 95-call-beside-restored
+  min_after="$("$DESK" winstate zoom.us 2>&1)"
+  log "zoom.us after restore beside: $min_after"
+  echo "$min_after" | grep -q 'minimized=0' || { log "FAILED: minimized zoom.us was not restored ($min_after)"; end_call beside-end; pkill -f zoom.us.app/Contents/MacOS/zoom.us; exit 1; }
+  # full-screen refusal: put zoom.us in native full screen, return to Scribe, verify Scribe refuses without leaving full screen
+  "$DESK" fullscreen zoom.us on || log 'fullscreen toggle returned non-zero (checking state)'
+  fs_on=0
+  for i in $(seq 1 10); do
+    "$DESK" winstate zoom.us 2>/dev/null | grep -q 'fullscreen=1' && { fs_on=1; break; }
+    sleep 1
+  done
+  if [ "$fs_on" = 1 ]; then
+    space; sleep 2
+    press 'Side panel options|More|More options|Call options' 10 side-menu-fs || exit 1
+    sleep 1; press 'Put the call beside it*' 10 beside-fs || exit 1
+    sleep 2; shot 96-call-beside-fullscreen
+    waitfor 'That window is full screen*' 10 beside-fullscreen || { "$DESK" fullscreen zoom.us off 2>/dev/null; end_call beside-end; pkill -f zoom.us.app/Contents/MacOS/zoom.us; exit 1; }
+    fs_after="$("$DESK" winstate zoom.us 2>&1)"
+    log "zoom.us after full-screen beside: $fs_after"
+    echo "$fs_after" | grep -q 'fullscreen=1' || { log "FAILED: full-screen window was modified ($fs_after)"; "$DESK" fullscreen zoom.us off 2>/dev/null; end_call beside-end; pkill -f zoom.us.app/Contents/MacOS/zoom.us; exit 1; }
+    "$DESK" fullscreen zoom.us off 2>/dev/null; sleep 2
+  else
+    log 'NOTE: zoom.us did not enter native full screen on this runner; skipping full-screen refusal assertion'
+  fi
+  end_call beside-end; pkill -f zoom.us.app/Contents/MacOS/zoom.us
+  log 'CALL BESIDE PASSED'
+  # helper files command: place a file URL on NSPasteboard and read it back
+  HELPER="$APP/Contents/Resources/engine/bin/scribe-mac-helper"
+  PEN_IMG="$OUT/pen-clip-test.png"
+  cp "$OUT/shots/92-dictated.png" "$PEN_IMG"
+  files_req="$(node -e 'console.log(JSON.stringify({id:1,cmd:"files",paths:[process.argv[1]]}))' "$PEN_IMG")"
+  files_out="$((printf '%s\n' "$files_req"; sleep 1; printf '{"id":2,"cmd":"quit"}\n'; sleep 0.5) | "$HELPER" 2>&1)"
+  log "helper files reply: $(echo "$files_out" | tr '\n' ' ')"
+  echo "$files_out" | grep -q '"ok":true' || { log 'FAILED: scribe-mac-helper files command did not return ok:true'; exit 1; }
+  pb_files="$("$DESK" pbfiles)"
+  log "NSPasteboard file URLs: $pb_files"
+  echo "$pb_files" | grep -Fq 'pen-clip-test.png' || { log "FAILED: pen file URL not found on NSPasteboard ($pb_files)"; exit 1; }
+  log 'CLIPBOARD FILES PASSED'
+  # pen send to Terminal: 0700 .command script in Scribe data dir launched via /usr/bin/open -a Terminal (with quote & spaces in folder)
+  PEN_DIR="$OUT/pen-dir/it's a test"
+  PEN_MARK="$OUT/pen-terminal-cwd.txt"
+  PEN_SCRIPT="$DATA/pen-send-e2e.command"
+  mkdir -p "$PEN_DIR"; rm -f "$PEN_MARK" "$PEN_SCRIPT"
+  node - "$PEN_DIR" "$PEN_MARK" "$PEN_SCRIPT" <<'NODE'
+const fs = require('node:fs');
+const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+const [dir, mark, script] = process.argv.slice(-3);
+fs.writeFileSync(script, ['#!/bin/sh', `cd ${q(dir)} || exit 1`, `pwd > ${q(mark)}`, 'exit 0', ''].join('\n'), { mode: 0o700 });
+NODE
+  /usr/bin/open -a Terminal "$PEN_SCRIPT"
+  got_cwd=""
+  for i in $(seq 1 20); do [ -s "$PEN_MARK" ] && { got_cwd="$(cat "$PEN_MARK")"; break; }; sleep 1; done
+  shot 97-pen-terminal
+  osascript -e 'tell application "Terminal" to quit' 2>/dev/null; pkill -x Terminal 2>/dev/null || true
+  rm -f "$PEN_SCRIPT"
+  log "pen Terminal cwd: \"$got_cwd\" (expected \"$PEN_DIR\")"
+  [ -n "$got_cwd" ] && [ "$(cd "$PEN_DIR" && pwd -P)" = "$(cd "$got_cwd" && pwd -P)" ] || { log 'FAILED: Terminal .command did not run in target folder'; exit 1; }
+  log 'PEN TERMINAL PASSED'
+  # Claude Code installer failover: bash -o pipefail must return non-zero when curl fails (never exit 0 from empty bash stdin)
+  if bash -o pipefail -c 'curl -fsSL https://127.0.0.1:1/install.sh | bash' >/dev/null 2>&1; then
+    log 'FAILED: pipefail installer check exited 0 on failed curl'; exit 1
+  fi
+  log 'INSTALLER PIPEFAIL PASSED'
   ;;
 relaunch)
   quit_app || exit 1

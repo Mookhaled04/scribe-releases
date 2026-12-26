@@ -13,7 +13,13 @@ if [ -s "$probe" ]; then
   # was never written (every piece of the first filmed run was lost)
   n=0
   while [ ! -f "$D/stop" ]; do
-    screencapture -v -V 120 -x "$D/part-$(printf '%03d' $n).mov" >> "$D/record.log" 2>&1
+    # the recorder hangs for good when the permission service restarts (the filming ended after 8 or 10
+    # minutes in every run): a piece that is 30 s late is stopped and the next one starts
+    screencapture -v -V 120 -x "$D/part-$(printf '%03d' $n).mov" >> "$D/record.log" 2>&1 &
+    p=$!
+    for _ in $(seq 1 150); do kill -0 $p 2>/dev/null || break; sleep 1; done
+    kill -9 $p 2>/dev/null && echo "piece $n: hung, stopped" >> "$D/record.log"
+    wait $p 2>/dev/null
     echo "piece $n: exit $?, $(stat -f %z "$D/part-$(printf '%03d' $n).mov" 2>/dev/null || echo missing) bytes" >> "$D/record.log"
     n=$((n + 1))
   done

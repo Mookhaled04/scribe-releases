@@ -5,6 +5,7 @@
 # still apply to B. grant_tcc.sh "<A's designated requirement>"
 set -u
 DR="$1"
+ONLY="${2:-}"   # "accessibility": that one alone (typing into other apps, moving the call's window)
 REQ="$RUNNER_TEMP/a.csreq"
 printf '%s' "$DR" | csreq -r- -b "$REQ" || { echo 'could not compile the requirement'; exit 1; }
 HEX="$(xxd -p "$REQ" | tr -d '\n')"
@@ -23,6 +24,10 @@ grant() {
 ' ' ')"
   fi
 }
+if [ "$ONLY" = accessibility ]; then
+  grant "/Library/Application Support/com.apple.TCC/TCC.db" kTCCServiceAccessibility
+  sudo killall tccd 2> /dev/null; killall tccd 2> /dev/null; sleep 2; exit 0
+fi
 grant "$HOME/Library/Application Support/com.apple.TCC/TCC.db" kTCCServiceMicrophone
 grant "/Library/Application Support/com.apple.TCC/TCC.db" kTCCServiceScreenCapture
 # System Settings > Privacy & Security > System Audio Recording: the other side of a call (Core Audio tap)

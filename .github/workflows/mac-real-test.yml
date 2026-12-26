@@ -9,7 +9,8 @@
 #
 #   1 onboarding  sign in (local test cloud), the first run with a real voice: speech files, what a
 #                 Mac asks, the first call, writing in TextEdit by talking
-#   2 call        Start meeting in the overlay with a recorded two-person call; transcript vs script
+#   2 call        New meeting, Record on the island, a recorded two-person call in the side panel;
+#                 transcript vs script
 #   3 settings    every Settings page, Recording > Detect meeting calls included
 #   4 model       Settings > Transcript > Speech model: switch to the other model (Nano or Standard),
 #                 downloaded from the menu, the top bar pill says ready
@@ -172,7 +173,7 @@ jobs:
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
             <key>CFBundleExecutable</key><string>zoom.us</string>
-            <key>CFBundleIdentifier</key><string>us.zoom.xos.citest</string>
+            <key>CFBundleIdentifier</key><string>us.zoom.xos</string>
             <key>CFBundleName</key><string>zoom.us</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>NSMicrophoneUsageDescription</key><string>Test call</string>
@@ -242,7 +243,9 @@ jobs:
           #!/bin/bash
           # check.sh <name> [max WER]: the newest call's transcript against the script (default 0.25)
           # the newest call's final transcript, or its own transcript while the final one waits for Scribe Cloud
-          M="$(ls -td "$DATA"/meetings/*/ 2>/dev/null | head -1)"; M="${M%/}"; T=""
+          # calls live in calls/ since storage v4, in meetings/ before it
+          M=""; T=""
+          while IFS= read -r d; do [ -f "$d/manifest.json" ] && { M="${d%/}"; break; }; done < <(ls -td "$DATA"/calls/*/ "$DATA"/meetings/*/ 2>/dev/null)
           if [ -s "$M/outputs/transcript.md" ]; then T="$M/outputs/transcript.md"
           elif [ -s "$M/transcripts/live.txt" ] && grep -q '"cloud_failed"\|"cloud_pending"' "$M/manifest.json" 2>/dev/null; then T="$M/transcripts/live.txt"; fi
           [ -n "$T" ] || { echo "::error::$1: no transcript"; exit 1; }
@@ -282,7 +285,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
-      - name: '2 A call from the overlay'
+      - name: '2 A call in the side panel'
         id: call1
         if: always() && steps.onboarding.outcome == 'success'
         run: bash tools/.github/mac-call/ui_test.sh call && bash tools/.github/mac-call/alive.sh 'the first call' && "$RUNNER_TEMP/check.sh" call1
@@ -471,6 +474,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
+      - name: '11 Hold the key and talk, then put the call beside Scribe'
+        id: dictate
+        if: always() && steps.realcall.outcome != 'skipped' && steps.onboarding.outcome == 'success'
+        run: |
+          if [ ! -x "$APP/Contents/Resources/engine/bin/scribe-mac-helper" ]; then echo 'this build has no Mac helper: skipped'; exit 0; fi
+          bash tools/.github/mac-call/ui_test.sh dictate && bash tools/.github/mac-call/alive.sh 'dictation'
+
+      - name: 'Live results after step 11'
+        if: always()
+        run: bash tools/.github/mac-call/live.sh 'step 11' '${{ steps.dictate.outcome }}'
+
       - name: Scribe.app is unchanged since install
         if: always()
         run: |
@@ -494,6 +508,7 @@ jobs:
             echo "| first real recording (prompts) | ${{ steps.permissions.outcome }} |"
             echo "| call through virtual mic and speakers | ${{ steps.realcall.outcome }} |"
             echo "| meeting detection | ${{ steps.detect.outcome }} |"
+            echo "| hold to talk, call beside | ${{ steps.dictate.outcome }} |"
             echo ""; echo "**Hide from screen share:**"; echo '```'; cat "$OUT/share-result.txt" 2>/dev/null || echo 'not run'; echo '```'
             echo "**Permission prompts:**"; echo '```'; cat "$OUT/permissions.txt" 2>/dev/null || echo 'none recorded'; echo '```'
             for f in "$OUT"/wer-*.txt; do [ -f "$f" ] && echo "" && echo "$(basename "$f"): $(tail -1 "$f")"; done
