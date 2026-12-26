@@ -479,7 +479,7 @@ dictate)
   }
   typed() { DESK_ONLY=com.apple.TextEdit "$DESK" systree | awk -F'\t' '$1 == "AXTextArea" {print $2}'; }
   talk() { # talk <seconds> <screenshot>: hold Option+Space while the line plays into the microphone
-    say_on_film "$1" "Holding ⌥ Space and saying: “$WORDS”"
+    say_on_film "$1" "Holding ⌥ Space and saying: “${WORDS}”"
     (sleep 1; AUDIODEV="BlackHole 2ch" play -q "$OUT/dictate.wav" > "$OUT/play-dictate.log" 2>&1) & local v=$!
     (sleep 4; screencapture -x "$OUT/shots/$2.png") & local s=$!
     "$DESK" hold 49 alt "$1"; wait $v $s
