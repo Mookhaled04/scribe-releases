@@ -499,7 +499,16 @@ dictate)
   shot 90-dictation-not-allowed
   printf 'before' | pbcopy
   textedit blocked; talk 8 91-talking-without-permission; sleep 1; shot 91-dictated-without-permission
-  for i in $(seq 1 30); do clip="$(pbpaste)"; [ "$clip" != before ] && break; sleep 1; done
+  # Scribe was opened a moment ago, so this take loads the speech model first: 17 to 19 s on these Macs with
+  # nothing else going on. Scribe itself gives a take 90 s. macOS's question stays up for the first minute.
+  asked=$(date +%s); clip=before
+  for i in $(seq 1 100); do
+    clip="$(pbpaste)"; [ "$clip" != before ] && break
+    [ "$i" = 60 ] && { log 'no words after a minute: answering the question macOS has on screen'; pad; }
+    sleep 1
+  done
+  log "the words took $(( $(date +%s) - asked )) s after the key came up"
+  pad; sleep 2; shot 91-words-kept
   log "without the permission: clipboard \"$clip\", typed \"$(typed)\""
   heard "$clip" || { log 'FAILED: the words are not on the clipboard'; shot fail-dictate-clipboard; exit 1; }
   bash "$TOOLS/../mac-update/grant_tcc.sh" "$(codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => //p')" accessibility | tee -a "$OUT/tcc.txt"

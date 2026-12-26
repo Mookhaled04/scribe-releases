@@ -55,7 +55,7 @@ on:
         required: false
         default: ''
       skip:
-        description: 'Steps to leave out, by number (3, 6, 7: they need nothing later steps use), e.g. 3,6,7'
+        description: 'Steps to leave out, by number, e.g. 3,6,7. Without 4 there is no 5, without 8 no 9; 2,3,4,5,6,7,8,9,10 is the first run and dictation alone'
         required: false
         default: ''
   workflow_call:
@@ -291,7 +291,7 @@ jobs:
 
       - name: '2 A call in the side panel'
         id: call1
-        if: always() && steps.onboarding.outcome == 'success'
+        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', inputs.skip), ',2,')
         run: bash tools/.github/mac-call/ui_test.sh call && bash tools/.github/mac-call/alive.sh 'the first call' && "$RUNNER_TEMP/check.sh" call1
 
       - name: 'Live results after step 2'
@@ -331,7 +331,7 @@ jobs:
 
       - name: '4 Switch the speech model (download from the menu)'
         id: model
-        if: always() && steps.onboarding.outcome == 'success'
+        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', inputs.skip), ',4,')
         run: bash tools/.github/mac-call/ui_test.sh model && bash tools/.github/mac-call/alive.sh 'the model switch'
 
       - name: 'Live results after step 4'
@@ -412,7 +412,7 @@ jobs:
 
       - name: '8 First real recording: the permission prompts'
         id: permissions
-        if: always() && steps.onboarding.outcome == 'success'
+        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', inputs.skip), ',8,')
         run: bash tools/.github/mac-call/ui_test.sh permissions && sleep 5 && bash tools/.github/mac-call/alive.sh 'the first real recording'
 
       - name: 'Live results after step 8'
@@ -462,7 +462,7 @@ jobs:
 
       - name: '10 Meeting detection: a Zoom call starts'
         id: detect
-        if: always() && steps.onboarding.outcome == 'success'
+        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', inputs.skip), ',10,')
         run: bash tools/.github/mac-call/ui_test.sh detect && bash tools/.github/mac-call/alive.sh 'meeting detection'
 
       - name: 'Live results after step 10'
@@ -482,7 +482,7 @@ jobs:
 
       - name: '11 Hold the key and talk, then put the call beside Scribe'
         id: dictate
-        if: always() && steps.realcall.outcome != 'skipped' && steps.onboarding.outcome == 'success'
+        if: always() && steps.onboarding.outcome == 'success'
         run: |
           if [ ! -x "$APP/Contents/Resources/engine/bin/scribe-mac-helper" ]; then echo 'this build has no Mac helper: skipped'; exit 0; fi
           bash tools/.github/mac-call/ui_test.sh dictate && bash tools/.github/mac-call/alive.sh 'dictation'
@@ -490,6 +490,17 @@ jobs:
       - name: 'Live results after step 11'
         if: always()
         run: bash tools/.github/mac-call/live.sh 'step 11' '${{ steps.dictate.outcome }}'
+
+      - name: 'Share live results (step 11)'
+        if: always()
+        continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: live-${{ matrix.os }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/live
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: Scribe.app is unchanged since install
         if: always()
