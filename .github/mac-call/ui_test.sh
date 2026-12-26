@@ -80,6 +80,8 @@ start_call() { # start_call <step name>
   "$DESK" press 'Show overlay*' 2 > /dev/null 2>&1 && { log 'the overlay was hidden: shown again'; sleep 3; }
   press 'New meeting*' 60 "$1-new" || return 1
   sleep 1; shot "$1-start-card"
+  # since 0.5.0-daybreak.3 New meeting starts the call by itself, with Cancel for its first seconds
+  "$DESK" has 'Cancel|End|End meeting|I understand, start' 8 > /dev/null 2>&1 && { log 'New meeting started the call'; return 0; }
   press 'Record|Start meeting' 30 "$1-record"
 }
 # End, and the question it asks (both looks of it)
