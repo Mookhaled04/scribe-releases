@@ -14,7 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        os: [macos-26]
+        n: [1, 2, 3, 4]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -43,6 +44,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: tap-${{ matrix.os }}
+          name: tap-${{ matrix.os }}-${{ matrix.n }}
           path: ${{ runner.temp }}/probe/*.txt
           if-no-files-found: ignore
