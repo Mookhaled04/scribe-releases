@@ -92,8 +92,22 @@ start_call() { # start_call <step name>
   "$DESK" has 'Cancel|End|End meeting|I understand, start' 8 > /dev/null 2>&1 && { log 'New meeting started the call'; return 0; }
   press 'Record|Start meeting' 30 "$1-record"
 }
-# End, and the question it asks (both looks of it)
+# "Put the call beside it" is in the side window's menu. This tool brings Scribe forward before each click, and
+# macOS then puts the main window over the side one, whose menu offers "Open at the side" instead: take that first.
+put_beside() { # put_beside <step name>
+  local menu='Side panel options|More|More options|Call options'
+  press "$menu" 10 "$1-menu" || return 1
+  sleep 1
+  if "$DESK" has 'Open at the side' 1 > /dev/null 2>&1; then
+    press 'Open at the side' 5 "$1-open-side" || return 1
+    sleep 3; press "$menu" 10 "$1-side-menu" || return 1
+    sleep 1
+  fi
+  press 'Put the call beside it*' 10 "$1"
+}
+# End, and the question it asks (both looks of it). A message still on screen can lie over the button: closed first.
 end_call() { # end_call <step name>
+  "$DESK" press Dismiss 1 > /dev/null 2>&1 && { log 'closed a message'; sleep 1; }
   press 'End the call|End meeting' 20 "$1-1" || return 1
   sleep 1; press 'End call|End meeting' 5 "$1-2"
 }
@@ -547,8 +561,7 @@ dictate)
   open -a /Applications/zoom.us.app; sleep 4
   sysallow beside-zoom-microphone 5   # asked here when step 10 was left out
   before="$("$DESK" windows zoom.us | head -1 | cut -f3)"
-  press 'Side panel options|More|More options|Call options' 10 side-menu || exit 1
-  sleep 1; press 'Put the call beside it*' 10 beside || exit 1
+  put_beside beside || exit 1
   sleep 4; shot 94-call-beside
   after="$("$DESK" windows zoom.us | head -1 | cut -f3)"
   log "the call's window: $before -> $after"
@@ -559,8 +572,7 @@ dictate)
   min_before="$("$DESK" winstate zoom.us 2>&1)"
   log "zoom.us after minimize: $min_before"
   echo "$min_before" | grep -q 'minimized=1' || { log "FAILED: zoom.us did not minimize ($min_before)"; end_call beside-end; pkill -f zoom.us.app/Contents/MacOS/zoom.us; exit 1; }
-  press 'Side panel options|More|More options|Call options' 10 side-menu-min || exit 1
-  sleep 1; press 'Put the call beside it*' 10 beside-min || exit 1
+  put_beside beside-min || exit 1
   sleep 4; shot 95-call-beside-restored
   min_after="$("$DESK" winstate zoom.us 2>&1)"
   log "zoom.us after restore beside: $min_after"
@@ -574,8 +586,7 @@ dictate)
   done
   if [ "$fs_on" = 1 ]; then
     space; sleep 2
-    press 'Side panel options|More|More options|Call options' 10 side-menu-fs || exit 1
-    sleep 1; press 'Put the call beside it*' 10 beside-fs || exit 1
+    put_beside beside-fs || exit 1
     sleep 2; shot 96-call-beside-fullscreen
     waitfor 'That window is full screen*' 10 beside-fullscreen || { "$DESK" fullscreen zoom.us off 2>/dev/null; end_call beside-end; pkill -f zoom.us.app/Contents/MacOS/zoom.us; exit 1; }
     fs_after="$("$DESK" winstate zoom.us 2>&1)"
