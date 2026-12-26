@@ -16,6 +16,8 @@ jobs:
       matrix:
         os: [macos-26]
         n: [1, 2, 3, 4]
+        include:
+          - { os: macos-15, n: 5 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -31,6 +33,14 @@ jobs:
           persist-credentials: false
           path: src
           sparse-checkout: scripts/macos
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Mookhaled04/meet-scribe
+          ref: main
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: old
+          sparse-checkout: scripts/macos
       - name: Virtual audio
         run: |
           brew install -q --cask blackhole-2ch blackhole-16ch > /dev/null
@@ -40,7 +50,7 @@ jobs:
           SwitchAudioSource -t input -s 'BlackHole 2ch'; SwitchAudioSource -t output -s 'BlackHole 16ch'; SwitchAudioSource -t system -s 'BlackHole 16ch' || true
           python3 -m venv "$RUNNER_TEMP/venv"; "$RUNNER_TEMP/venv/bin/pip" install -q numpy
       - name: Record with both taps
-        run: bash tools/.github/mac-call/tap_probe.sh src/scripts/macos/scribe-audio-tap.swift
+        run: bash tools/.github/mac-call/tap_probe.sh old/scripts/macos/scribe-audio-tap.swift src/scripts/macos/scribe-audio-tap.swift
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

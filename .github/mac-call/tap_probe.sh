@@ -2,9 +2,9 @@
 # tap_probe.sh <scribe-audio-tap.swift>: two taps on the same speech, idle then with every core busy
 set -u
 P="$RUNNER_TEMP/probe"; mkdir -p "$P"; HERE="$(cd "$(dirname "$0")" && pwd)"
-cp "$1" "$P/a.swift"; cp "$(dirname "$1")/tap-probe.swift" "$P/p.swift"
-flags() { case $1 in d) echo '--diag';; e) echo '--frames 4096';; g) echo '--drift 0';; h) echo '--heal restart';; i) echo '--heal rebuild';; j) echo '--heal full';; k) echo '--frames 4096 --heal rebuild';; esac; }
-ALL='a d e g h i j k'
+cp "$1" "$P/a.swift"; cp "$2" "$P/p.swift"
+flags() { :; }
+ALL='a n'
 swiftc -O -target arm64-apple-macos14.2 "$P/a.swift" -o "$P/a.bin" || exit 1
 swiftc -O -target arm64-apple-macos14.2 "$P/p.swift" -o "$P/p.bin" || exit 1
 for v in $ALL; do
@@ -26,11 +26,11 @@ say -v Samantha -o "$P/l1.wav" --file-format=WAVE --data-format=LEI16@48000 'Hi,
 say -v Samantha -o "$P/l2.wav" --file-format=WAVE --data-format=LEI16@48000 'Please send the test build to Sara by Monday and I will review the notes on Tuesday.'
 sox "$P/l1.wav" "$P/g1.wav" pad 0 0.8; sox "$P/l2.wav" "$P/g2.wav" pad 0 4
 sox "$P/g1.wav" "$P/l2.wav" "$P/one.wav" pad 0 0.8
-sox "$P/one.wav" "$P/ref.wav" repeat 5
+sox "$P/one.wav" "$P/three.wav" repeat 2; sox "$P/three.wav" "$P/pad.wav" pad 0 12; sox "$P/pad.wav" "$P/three.wav" "$P/ref.wav"   # 12 s of true silence in the middle
 for v in $ALL; do
   rm -f "$P/$v.in"; mkfifo "$P/$v.in"; (sleep 90 > "$P/$v.in") &
   open -n -a "$P/Tap$v.app" --stdin "$P/$v.in" --stdout "$P/$v.raw" --stderr "$P/$v.err.txt" --args $(flags $v)
 done
-sleep 4; date; afplay "$P/ref.wav"; date; sleep 1; pkill -f 'Tap[a-k].app'; sleep 1
+sleep 4; date; afplay "$P/ref.wav"; date; sleep 1; pkill -f 'Tap[an].app'; sleep 1
 "$RUNNER_TEMP/venv/bin/python" "$HERE/tap_probe.py" "$P" | tee "$P/result.txt"; for v in $ALL; do [ $v = d ] || head -2 "$P/$v.err.txt"; done
 log show --last 2m --style compact --predicate 'process == "coreaudiod" AND eventMessage CONTAINS "Overload"' 2>/dev/null | cut -c12-19 | sort | uniq -c | tail -80 > "$P/overload.txt"; echo "overload seconds: $(wc -l < "$P/overload.txt")"
