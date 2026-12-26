@@ -4,8 +4,7 @@
 #   call        New meeting, Record on the island, with a recorded two-person call in the side panel,
 #               then the transcript
 #   settings    every Settings page, Recording > Detect meeting calls (the meeting apps' icons) included
-#   model       Settings > Transcript > Speech model: switch to the other model; its download runs
-#               from the menu and the top bar pill says when it is ready
+#   model       Settings > Models: switch to the other model and wait for its download
 #   relaunch    quit Scribe, open it again, and the Space comes back
 # Each step keeps a screenshot and the Accessibility tree (every labelled element on screen).
 #   share       Hide from screen share: is the overlay in a ScreenCaptureKit capture with it on?
@@ -30,7 +29,7 @@ onscreen() {
 }
 press() { # press <label> <seconds> <step name>
   if out="$("$DESK" press "$1" "$2")"; then log "$out"; return 0; fi
-  log "FAILED: no '$1' within $2 s ($3)"; shot "fail-$3"; onscreen "$3"; return 1
+  log "FAILED: no '$1' within $2 s ($3): $out"; shot "fail-$3"; onscreen "$3"; return 1
 }
 waitfor() { # waitfor <label> <seconds> <step name>
   if out="$("$DESK" has "$1" "$2")"; then log "$out"; return 0; fi
@@ -209,10 +208,15 @@ settings)
   settings || exit 1
   sleep 3; shot 30-settings
   failed=0
-  for row in Appearance Recording Notifications Transcript Summary Privacy Storage Vision 'Wake word' People Projects Calendar Connectors About; do
+  for row in Appearance Recording Notifications Transcript Notes Privacy Storage Models 'Wake word' People Projects Calendar Connectors About; do
     name="$(echo "$row" | tr ' A-Z' '-a-z')"
-    if press "$row" 20 "settings-$name"; then sleep 3; shot "31-settings-$name"
-    else case "$row" in Recording|Transcript|Storage|About) failed=1 ;; esac; fi
+    # a Pro page's row is read with its tag ("Connectors Pro")
+    if press "$row|$row Pro" 20 "settings-$name"; then
+      sleep 3; shot "31-settings-$name"
+      # the page that opened is the one asked for: its title, right of the list
+      page="$(awk -F'	' '$1 == "AXStaticText" || $1 == "AXHeading" {split($3, r, " "); if (r[1] > 270 && r[1] < 300 && r[2] < 130) {print $2; exit}}' "$OUT/tree/31-settings-$name.txt")"
+      [ "$page" = "$row" ] || { log "FAILED: $row opened \"$page\""; failed=1; }
+    else failed=1; fi
     # Recording holds Detect meeting calls: the meeting apps with their icons (Zoom, Teams, Slack and
     # Discord are installed on this runner; reading their icons quit 0.5.0-daybreak.1 at launch)
     if [ "$row" = Recording ]; then
@@ -224,46 +228,34 @@ settings)
   ;;
 model)
   settings || exit 1
-  press 'Transcript' 20 transcript || exit 1
-  waitfor 'Speech model' 30 speech-model || exit 1
+  # Settings > Models since 2026-12: a row for each model, with In use, Download or Use this beside it
+  press 'Models' 20 models || exit 1
+  waitfor 'In use|Next call' 30 speech-model || exit 1
   sleep 2; shot 40-speech-model
-  # the picker's button is named by the chosen model; switch to the other one
-  # (the tree's role is AXPopUpButton, labelled exactly Nano or Standard)
-  cur="$(awk -F'	' '$1 == "AXPopUpButton" && ($2 == "Nano" || $2 == "Standard") {print $2; exit}' "$OUT/tree/40-speech-model.txt")"
-  [ -n "$cur" ] || { log 'FAILED: no speech model picker (Nano or Standard) on the page'; shot fail-model-picker; exit 1; }
+  # the model in use is the name on the same row as "In use"
+  cur="$(awk -F'	' '{split($3, r, " ")} $2 == "In use" || $2 == "Next call" {on = r[2]} $1 == "AXStaticText" && ($2 == "Nano" || $2 == "Standard") {y[$2] = r[2]}
+    END {for (n in y) {d = y[n] - on; if (d < 0) d = -d; if (best == "" || d < least) {best = n; least = d}} print best}' "$OUT/tree/40-speech-model.txt")"
+  [ -n "$cur" ] || { log 'FAILED: no Nano or Standard on the Models page'; shot fail-model-picker; exit 1; }
   if [ "$cur" = Nano ]; then want=Standard; else want=Nano; fi
   log "speech model now $cur, switching to $want"
   echo "$want" > "$OUT/model-wanted.txt"
-  press "$cur" 20 open-model-menu || exit 1
-  sleep 2; shot 41-model-menu
-  press "$want*" 20 pick-model || exit 1
+  # the model not on this Mac is the only one with a Download
+  press 'Download' 20 pick-model || exit 1
   # a less accurate model asks first
   optional "Use $want" 10
   sleep 5; shot 42-model-downloading
-  # The model menu says how the download goes: a size or percent while it runs, then "In use" (the
-  # overlay's own notice is folded away with the overlay, so read the menu, as a person in Settings would)
+  # a percent and Pause while it runs; then nothing left to download, and Use this on the other model
   ready=0
   for i in $(seq 1 120); do
-    "$DESK" tree > "$OUT/tree/model-poll.txt" 2>/dev/null
-    row="$(awk -F'	' -v w="$want" '$1 == "AXMenuItem" && index($2, w) == 1 {print $2; exit}' "$OUT/tree/model-poll.txt")"
-    if [ -z "$row" ]; then "$DESK" press "$want" 5 > /dev/null 2>&1 || "$DESK" press "$cur" 5 > /dev/null 2>&1; sleep 2; continue; fi
-    [ $((i % 8)) = 1 ] && log "model menu: $row"
-    case "$row" in *"In use"*|*Downloaded*) ready=1; break;; esac
-    if "$DESK" has 'Speech model download stopped' 1 > /dev/null 2>&1; then log "FAILED: the $want download stopped"; shot fail-model-stopped; exit 1; fi
+    "$DESK" tree "$OUT/tree/model-poll.txt" 2>/dev/null
+    row="$(awk -F'	' '$2 ~ /^[0-9]+%( |$)/ || $2 == "Starting" || $2 == "In use" || $2 == "Next call" {printf "%s; ", $2}' "$OUT/tree/model-poll.txt")"
+    [ $((i % 8)) = 1 ] && log "models: $row"
+    if grep -q "	Use this	" "$OUT/tree/model-poll.txt" && ! grep -q -E '^AXButton	(Download|Pause|Resume)	' "$OUT/tree/model-poll.txt"; then ready=1; break; fi
+    if "$DESK" has 'Speech model download stopped*' 1 > /dev/null 2>&1; then log "FAILED: the $want download stopped"; shot fail-model-stopped; exit 1; fi
     sleep 15
   done
   [ "$ready" = 1 ] || { log "FAILED: $want not ready within 30 minutes ($row)"; shot fail-model-download; exit 1; }
-  log "model menu: $row"
   shot 43-model-done
-  if "$DESK" has 'Speech model download stopped' 2 > /dev/null; then log "FAILED: the $want download stopped"; exit 1; fi
-  press Transcript 20 transcript-again; sleep 3; shot 44-model-in-place
-  # both models are on the computer now: neither row offers a download (its size) any more
-  press "$want" 20 reopen-model-menu || exit 1
-  sleep 2; shot 45-both-models
-  if grep -E '(Nano|Standard)' "$OUT/tree/45-both-models.txt" | grep -q -E '[0-9.]+ (GB|MB)'; then
-    log 'FAILED: a speech model still shows a download'; grep -E '(Nano|Standard)' "$OUT/tree/45-both-models.txt" | tee -a "$OUT/ui-$phase.log"; exit 1
-  fi
-  "$DESK" key 53; sleep 1
   log 'BOTH SPEECH MODELS DOWNLOADED'
   log "MODEL SWITCHED TO $want"
   ;;
@@ -377,8 +369,8 @@ detect)
   settings || exit 1
   press Recording 20 recording || exit 1
   sleep 2
-  if ! "$DESK" has 'On for*' 3 > /dev/null; then press 'Detect meeting calls' 20 detect-switch || exit 1; fi
-  waitfor 'On for*' 20 detect-on || exit 1
+  if ! "$DESK" has 'Detect meeting calls On for*|On for*' 3 > /dev/null; then press 'Detect meeting calls' 20 detect-switch || exit 1; fi
+  waitfor 'Detect meeting calls On for*|On for*' 20 detect-on || exit 1
   sleep 2; shot 80-detect-on
   osascript -e 'tell application "System Events" to keystroke "h" using command down' 2>/dev/null
   open -a /Applications/zoom.us.app

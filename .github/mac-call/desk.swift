@@ -49,6 +49,7 @@ var roles: [String: Int] = [:]
 
 struct Item { let role: String; let label: String; let rect: CGRect; let enabled: Bool
   var window: AXUIElement? = nil
+  var el: AXUIElement? = nil
 }
 
 // Scribe's main process: the one that owns windows. Electron builds its page tree for
@@ -90,7 +91,7 @@ func collect() -> [Item] {
       .first { !$0.isEmpty } ?? ""
     if !label.isEmpty, let r = frame(el), r.width > 0, r.height > 0 {
       let enabled = (attr(el, kAXEnabledAttribute) as? Bool) ?? true
-      out.append(Item(role: role, label: label, rect: r, enabled: enabled, window: win))
+      out.append(Item(role: role, label: label, rect: r, enabled: enabled, window: win, el: el))
     }
     if let kids = attr(el, kAXChildrenAttribute) as? [AXUIElement] { for k in kids { walk(k, depth + 1) } }
   }
@@ -171,8 +172,18 @@ case "has":
   if let f = found { print("found \(f.role) \"\(f.label)\""); exit(0) }
   print("not found: \(args[2])"); exit(1)
 case "press":
-  guard let f = find(args[2], buttonsOnly: true, seconds: args.count > 3 ? Double(args[3])! : 10) else {
+  guard var f = find(args[2], buttonsOnly: true, seconds: args.count > 3 ? Double(args[3])! : 10) else {
     print("no button: \(args[2])"); exit(1)
+  }
+  // a row scrolled out of a list is cut to 1 px at the list's edge, and a click there lands on the row
+  // that is showing (Settings > About opened Notes): scroll to it first, as a person would
+  if !systemWide, f.rect.height < 8 || f.rect.width < 8, let el = f.el {
+    AXUIElementPerformAction(el, "AXScrollToVisible" as CFString)
+    usleep(700_000)
+    if let r = frame(el) { f = Item(role: f.role, label: f.label, rect: r, enabled: f.enabled, window: f.window, el: el) }
+    if f.rect.height < 8 || f.rect.width < 8 {
+      print("out of view: \(f.role) \"\(f.label)\" could not be scrolled to"); exit(4)
+    }
   }
   // a click into a window that is not in front only brings it forward on macOS (the first click is
   // not delivered: Settings in the Space did nothing while the overlay had focus). Bring the
@@ -186,10 +197,21 @@ case "press":
   // (the overlay panel covered the Detect meeting calls switch once, and the click went to it)
   let at = CGPoint(x: f.rect.midX, y: f.rect.midY)
   if !systemWide, let w = f.window {
-    var hit: AXUIElement?
-    if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(at.x), Float(at.y), &hit) == .success,
-       let h = hit, let hw = attr(h, kAXWindowAttribute), !CFEqual(hw, w) {
-      let top = text(hw as! AXUIElement, kAXTitleAttribute)
+    // the island takes the mouse only once the pointer is over it (clicks go past it before that):
+    // move there first and give it a moment, as a hand does, then look
+    post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left))
+    var top: String? = nil
+    for _ in 0..<8 {
+      usleep(250_000)
+      var hit: AXUIElement?
+      top = nil
+      if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(at.x), Float(at.y), &hit) == .success,
+         let h = hit, let hw = attr(h, kAXWindowAttribute), !CFEqual(hw, w) {
+        top = text(hw as! AXUIElement, kAXTitleAttribute)
+      }
+      if top == nil { break }
+    }
+    if let top = top {
       print("covered: \(f.role) \"\(f.label)\" at \(Int(at.x)),\(Int(at.y)) is under the window \"\(top)\"")
       exit(3)
     }
