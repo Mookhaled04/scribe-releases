@@ -3,11 +3,11 @@
 set -u
 P="$RUNNER_TEMP/probe"; mkdir -p "$P"; HERE="$(cd "$(dirname "$0")" && pwd)"
 cp "$1" "$P/a.swift"
-# b: only the tap in the aggregate, no output device to follow
-grep -v -e 'kAudioAggregateDeviceMainSubDeviceKey' -e 'kAudioAggregateDeviceSubDeviceListKey' "$P/a.swift" > "$P/b.swift"
-for v in a b; do
+# c: the tap on the speaker device's own stream instead of a mix of every app
+sed 's/CATapDescription(stereoGlobalTapButExcludeProcesses: \[\])/CATapDescription(excludingProcesses: [], deviceUID: defaultOutputUID(), stream: 0)/' "$P/a.swift" > "$P/c.swift"
+for v in a c; do
   A="$P/Tap$v.app"; mkdir -p "$A/Contents/MacOS"
-  swiftc -O -target arm64-apple-macos14.2 "$P/$v.swift" -o "$A/Contents/MacOS/tap" || exit 1
+  swiftc -O -target arm64-apple-macos14.2 "$P/$v.swift" -o "$A/Contents/MacOS/tap" || continue
   cat > "$A/Contents/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>CFBundleExecutable</key><string>tap</string><key>CFBundleIdentifier</key><string>test.tapprobe.$v</string>
@@ -23,17 +23,21 @@ killall tccd 2>/dev/null; sudo killall tccd 2>/dev/null; sleep 2
 say -v Samantha -o "$P/l1.wav" --file-format=WAVE --data-format=LEI16@48000 'Hi, thanks for joining. Can we review the launch plan for the Mac app today?'
 say -v Samantha -o "$P/l2.wav" --file-format=WAVE --data-format=LEI16@48000 'Please send the test build to Sara by Monday and I will review the notes on Tuesday.'
 sox "$P/l1.wav" "$P/g1.wav" pad 0 0.8; sox "$P/l2.wav" "$P/g2.wav" pad 0 4
-sox "$P/g1.wav" "$P/g2.wav" "$P/g1.wav" "$P/g2.wav" "$P/ref.wav"
-sox "$P/ref.wav" -n stat 2>&1 | grep Length
-for load in idle busy; do
-  for v in a b; do
-    rm -f "$P/$v.in"; mkfifo "$P/$v.in"; (sleep 75 > "$P/$v.in") &
-    open -n -a "$P/Tap$v.app" --stdin "$P/$v.in" --stdout "$P/$v-$load.raw" --stderr "$P/$v-$load.err.txt"
-  done
-  sleep 4
-  if [ "$load" = busy ]; then for i in 1 2 3 4 5 6; do yes > /dev/null & done; fi
-  sleep 2
-  AUDIODEV='BlackHole 16ch' play -q "$P/ref.wav" 2> "$P/play-$load.txt"
-  sleep 2; killall yes 2>/dev/null; pkill -f 'Tap[ab].app'; sleep 2
-done
-"$RUNNER_TEMP/venv/bin/python" "$HERE/tap_probe.py" "$P" | tee "$P/result.txt"; cat "$P"/*.err.txt "$P"/play-*.txt
+sox "$P/g1.wav" "$P/g2.wav" "$P/g1.wav" "$P/ref.wav"
+run() { # run <name> <player: sox|afplay> <tap: a|c|none>
+  local n="$1" v="$3"
+  AUDIODEV='BlackHole 16ch' rec -q -c 2 -r 48000 -b 16 "$P/$n-loop.wav" 2> "$P/$n-loop.err.txt" & local r=$!
+  if [ "$v" != none ]; then
+    rm -f "$P/in"; mkfifo "$P/in"; (sleep 40 > "$P/in") &
+    open -n -a "$P/Tap$v.app" --stdin "$P/in" --stdout "$P/$n-tap.raw" --stderr "$P/$n-tap.err.txt"
+  fi
+  sleep 3
+  if [ "$2" = sox ]; then AUDIODEV='BlackHole 16ch' play -q "$P/ref.wav" 2> "$P/$n-play.err.txt"; else afplay "$P/ref.wav" 2> "$P/$n-play.err.txt"; fi
+  sleep 1; kill -INT $r; pkill -f 'Tap[ac].app'; wait $r; sleep 1
+}
+run 1-sox-notap sox none
+run 2-sox-tap sox a
+run 3-afplay-tap afplay a
+run 4-afplay-devicetap afplay c
+"$RUNNER_TEMP/venv/bin/python" "$HERE/tap_probe.py" "$P" | tee "$P/result.txt"; cat "$P"/*.err.txt | sort | uniq -c | head -20
+log show --last 3m --style compact --predicate 'process == "coreaudiod" AND (eventMessage CONTAINS[c] "overload" OR eventMessage CONTAINS[c] "skipping")' 2>/dev/null | cut -c1-200 | tail -12 | tee "$P/overload.txt"
