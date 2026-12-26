@@ -152,7 +152,12 @@ onboarding)
   line hi 'Hi Scribe, good morning.'
   line call 'I have to send the new prices to Mona before Friday.'
   line write 'Hello Mona, here are the new prices.'
-  speak() { AUDIODEV="BlackHole 2ch" play -q "$V/$1.wav" pad 0.3 0.6 > "$OUT/play-$1.log" 2>&1; }
+  # never longer than 15 s: with a prompt unanswered macOS holds every sound, and one player waited 5 minutes
+  speak() {
+    AUDIODEV="BlackHole 2ch" play -q "$V/$1.wav" pad 0.3 0.6 > "$OUT/play-$1.log" 2>&1 & local p=$! i
+    for i in $(seq 1 30); do kill -0 $p 2>/dev/null || { wait $p; return; }; sleep 0.5; done
+    kill -9 $p 2>/dev/null; log "the player was still going after 15 s ($1)"
+  }
 
   waitfor 'What should Scribe call you?' 30 name || exit 1
   sleep 2; shot 02-name
@@ -176,7 +181,7 @@ onboarding)
   press 'Skip' 20 kinds-skip || exit 1
 
   waitfor 'Now say hi' 20 say-hi || exit 1
-  sysallow onboarding-microphone 20       # a new Mac asks once whether Scribe may use the microphone
+  sleep 3; sysallow onboarding-microphone 20       # a new Mac asks once whether Scribe may use the microphone
   if "$DESK" has 'I can’t hear you' 3 > /dev/null 2>&1; then shot 08-mic-blocked; press 'Try again' 10 mic-again; fi
   sleep 3; shot 08-say-hi
   for i in 1 2 3; do speak hi; "$DESK" has 'Next' 12 > /dev/null 2>&1 && break; log "not heard yet (try $i)"; done

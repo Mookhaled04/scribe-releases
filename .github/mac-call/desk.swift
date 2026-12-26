@@ -132,7 +132,10 @@ func find(_ wanted: String, buttonsOnly: Bool, seconds: Double) -> Item? {
     let all = collect().filter { matches($0, wanted) }
     let pick = buttonsOnly ? (all.first { buttonRoles.contains($0.role) && $0.enabled } ?? all.first { $0.enabled }) : all.first
     if let p = pick { return p }
-    usleep(500_000)
+    // the list of running apps is only brought up to date while the run loop turns: a permission prompt
+    // whose app started after this tool did was never seen (2026-12-26, all three Macs)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+    usleep(50_000)
   } while Date() < deadline
   return nil
 }
