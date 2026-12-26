@@ -281,9 +281,10 @@ case "winstate", "minimize", "fullscreen":
     ($0.localizedName ?? "").lowercased().contains(target) || ($0.bundleIdentifier ?? "").lowercased().contains(target)
   }) else { print("app not found: \(target)"); exit(1) }
   let axApp = AXUIElementCreateApplication(app.processIdentifier)
-  guard let wins = attr(axApp, kAXWindowsAttribute) as? [AXUIElement], let win = wins.first else {
-    print("window not found: \(target)"); exit(1)
-  }
+  // the list has only the windows of the desktop on screen; a full-screen one has its own, and is the main window
+  var found = (attr(axApp, kAXWindowsAttribute) as? [AXUIElement])?.first
+  if found == nil, let main = attr(axApp, kAXMainWindowAttribute), CFGetTypeID(main) == AXUIElementGetTypeID() { found = (main as! AXUIElement) }
+  guard let win = found else { print("window not found: \(target)"); exit(1) }
   if args[1] == "winstate" {
     let min = (attr(win, kAXMinimizedAttribute) as? Bool) ?? false
     let fs = (attr(win, "AXFullScreen") as? Bool) ?? false

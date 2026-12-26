@@ -545,6 +545,7 @@ dictate)
   start_call 93-beside || exit 1
   consent 0; sleep 6
   open -a /Applications/zoom.us.app; sleep 4
+  sysallow beside-zoom-microphone 5   # asked here when step 10 was left out
   before="$("$DESK" windows zoom.us | head -1 | cut -f3)"
   press 'Side panel options|More|More options|Call options' 10 side-menu || exit 1
   sleep 1; press 'Put the call beside it*' 10 beside || exit 1
