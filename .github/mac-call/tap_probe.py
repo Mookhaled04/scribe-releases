@@ -6,7 +6,7 @@ def env(x, r):
     return np.sqrt((x[:n * w].reshape(n, w) ** 2).mean(1))
 f = wave.open(P + '/ref.wav'); R = f.getframerate()
 ref = env(np.frombuffer(f.readframes(f.getnframes()), np.int16).astype(np.float32).reshape(-1, f.getnchannels()).mean(1) / 32768, R)
-for v in 'ace':
+for v in 'adeghijk':
     try:
         raw = open(f'{P}/{v}.raw', 'rb').read(); at = raw.index(b'\n'); h = json.loads(raw[:at]); c = h['channels']; body = raw[at + 1:]
         got = env(np.frombuffer(body[:len(body) // (4 * c) * 4 * c], np.float32).reshape(-1, c).max(1), h['rate'])
