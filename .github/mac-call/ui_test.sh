@@ -1,7 +1,8 @@
 #!/bin/bash
 # The Mac UI tests, run on the installed app through its real windows:
 #   onboarding  sign in, then First Light: setup, the practice call and its notes, speech files downloaded
-#   call        Start meeting in the overlay with a recorded two-person call, then the transcript
+#   call        New meeting, Record on the island, with a recorded two-person call in the side panel,
+#               then the transcript
 #   settings    every Settings page, Recording > Detect meeting calls (the meeting apps' icons) included
 #   model       Settings > Transcript > Speech model: switch to the other model; its download runs
 #               from the menu and the top bar pill says when it is ready
@@ -62,7 +63,30 @@ quit_app() {
   for i in $(seq 1 60); do ps -axo command | grep -F "$EXE" | grep -v -e grep -e '--type=' > /dev/null || return 0; sleep 1; done
   log 'FAILED: Scribe did not quit within 60 s'; shot fail-quit; return 1
 }
-transcripts() { ls "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | wc -l | tr -d ' '; }
+# calls live in calls/ since storage v4, in meetings/ before it
+transcripts() { ls "$DATA"/calls/*/outputs/transcript.md "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | wc -l | tr -d ' '; }
+newest_call() { # newest_call [a file: only calls made after it]
+  local d
+  for d in $(ls -td "$DATA"/calls/*/ "$DATA"/meetings/*/ 2>/dev/null); do
+    [ -f "$d/manifest.json" ] || continue
+    [ -z "${1:-}" ] || [ "$d" -nt "$1" ] || continue
+    echo "${d%/}"; return 0
+  done
+}
+# A call as a person starts it: New meeting in Scribe, then Record on the island. The call opens in
+# the side panel by itself. Builds where the side panel was off open the overlay's Start meeting.
+start_call() { # start_call <step name>
+  space
+  "$DESK" press 'Show overlay*' 2 > /dev/null 2>&1 && { log 'the overlay was hidden: shown again'; sleep 3; }
+  press 'New meeting*' 60 "$1-new" || return 1
+  sleep 1; shot "$1-start-card"
+  press 'Record|Start meeting' 30 "$1-record"
+}
+# End, and the question it asks (both looks of it)
+end_call() { # end_call <step name>
+  press 'End the call|End meeting' 20 "$1-1" || return 1
+  sleep 1; press 'End call|End meeting' 5 "$1-2"
+}
 # the overlay as a person finds it: open already, folded to the island at the top (click it), or
 # hidden (⇧⌘H). ⇧⌘H on the folded island hides it instead, so the island is clicked first.
 overlay() {
@@ -77,17 +101,17 @@ overlay() {
   done
   return 1
 }
-# the consent card slides up after Start meeting: let it settle before pressing (a click 1 s in
+# the one-time notice slides in after Record or Start meeting: let it settle before pressing (a click 1 s in
 # landed where the button had been), then make sure the call started, pressing again if needed
 consent() { # consent <required 0|1>
-  local i
+  local i OK='I understand, record|I understand, start'
   for i in 1 2 3; do
-    "$DESK" has 'I understand, start' 4 > /dev/null 2>&1 || break
-    sleep 1.5; "$DESK" press 'I understand, start' 3 > /dev/null 2>&1 && log "pressed 'I understand, start' (try $i)"
+    "$DESK" has "$OK" 4 > /dev/null 2>&1 || break
+    sleep 1.5; "$DESK" press "$OK" 3 > /dev/null 2>&1 && log "pressed the recording notice (try $i)"
     sleep 2
   done
-  if "$DESK" has 'I understand, start' 2 > /dev/null 2>&1; then log "FAILED: the consent card is still open"; shot fail-consent; return 1; fi
-  "$DESK" has 'End meeting|End' 20 > /dev/null 2>&1 && return 0
+  if "$DESK" has "$OK" 2 > /dev/null 2>&1; then log "FAILED: the consent card is still open"; shot fail-consent; return 1; fi
+  "$DESK" has 'End the call|End meeting|End' 20 > /dev/null 2>&1 && return 0
   [ "$1" = 1 ] && { log "FAILED: the call did not start"; shot fail-call-start; return 1; }
   return 0
 }
@@ -159,12 +183,8 @@ onboarding)
   log 'ONBOARDING PASSED'
   ;;
 call)
-  # the overlay: shown with Cmd+Shift+H if it is hidden
-  before="$(ls "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | wc -l | tr -d ' ')"
-  # Settings (left open by the model switch) can cover it: fold Space first, then open the overlay
-  if ! "$DESK" has 'Start meeting' 6 > /dev/null 2>&1; then "$DESK" press Minimize 3 > /dev/null 2>&1 && sleep 1; overlay; fi
-  shot 20-overlay
-  press 'Start meeting' 60 start || exit 1
+  before="$(transcripts)"
+  start_call 20-call || exit 1
   # the first recording asks once; later ones start straight away
   consent 1 || exit 1
   sleep 10; shot 21-call-starting
@@ -173,8 +193,8 @@ call)
   # transcript while the final one waits for Scribe Cloud (the test cloud has no model key)
   got=""
   for i in $(seq 1 120); do
-    if [ "$(ls "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | wc -l | tr -d ' ')" -gt "$before" ]; then got=final; break; fi
-    M="$(ls -td "$DATA"/meetings/*/ 2>/dev/null | head -1)"; M="${M%/}"
+    if [ "$(transcripts)" -gt "$before" ]; then got=final; break; fi
+    M="$(newest_call)"
     if [ -n "$M" ] && [ "$i" -ge 24 ] && [ ! -s "$M/outputs/transcript.md" ] && [ -s "$M/transcripts/live.txt" ]        && grep -q '"cloud_failed"\|"cloud_pending"' "$M/manifest.json" 2>/dev/null; then
       got=live; log 'the final transcript waits for Scribe Cloud; checking the call transcript Scribe shows'; break
     fi
@@ -252,7 +272,8 @@ share)
   # Teams and Meet in Chrome use) and by screencapture: Hide off, Hide on (Cmd+Shift+S), overlay gone
   # (Cmd+Shift+H). share_check.py compares the overlay's windows across them.
   S="$OUT/share"; mkdir -p "$S"
-  overlay; sleep 2; shot 60-share-overlay
+  "$DESK" has 'Scribe, collapsed' 4 > /dev/null 2>&1 || overlay   # the folded island counts: it is what a call shows
+  sleep 2; shot 60-share-overlay
   cap() { "$SHOT" "$S/$1-sck.png" > "$S/$1-sck.txt" 2>&1; screencapture -x "$S/$1-sc.png"; "$DESK" sharing Scribe > "$S/$1-windows.txt"; log "captured $1: $(cat "$S/$1-sck.txt")"; }
   cap off
   "$DESK" key 1 cmd,shift; sleep 3; shot 61-share-hide-on
@@ -279,23 +300,23 @@ permissions)
   quit_app || exit 1
   sleep 3
   bash "$TOOLS/launch.sh"
-  sleep 12; overlay; shot 65-before-real-start
-  press 'Start meeting' 60 real-start || exit 1
+  sleep 12; shot 65-before-real-start
+  start_call 65-real || exit 1
   consent 0
   sysallow call-microphone 20
   sysallow call-screen-and-audio 20
   sleep 8; shot 66-real-call-first-seconds
   "$DESK" tree "$OUT/tree/66-real-call.txt"
-  press 'End meeting' 20 end-1; sleep 1; press 'End meeting' 5 end-2
+  end_call end
   sleep 10; shot 67-after-first-real-call
   log 'PERMISSIONS RECORDED'
   ;;
 realcall)
   # The test call played into the virtual microphone (BlackHole 2ch: your side) and the speakers
-  # (BlackHole 16ch: the other side), recorded the real way: Start meeting, End meeting.
+  # (BlackHole 16ch: the other side), recorded the real way, as a person starts and ends a call.
   touch "$OUT/realcall.start"
-  overlay; shot 70-real-call-before
-  press 'Start meeting' 60 realcall-start || exit 1
+  shot 70-real-call-before
+  start_call 70-realcall || exit 1
   consent 1 || exit 1
   sysallow realcall 8
   sleep 6
@@ -306,14 +327,14 @@ realcall)
   sleep 15; shot 71-real-call-playing
   wait $p1 $p2
   sleep 6; shot 72-real-call-played
-  press 'End meeting' 20 realcall-end-1; sleep 1; press 'End meeting' 5 realcall-end-2
+  end_call realcall-end
   call_s=$(( $(date +%s) - $(stat -f %m "$OUT/realcall.start") ))
   # the call's own folder (Scribe may add it to an open meeting as a part): the newest made since start
   # The transcript a person sees: the final one, or the call's own transcript while the final one
   # waits for Scribe Cloud (the test cloud has no model key, so a Cloud call's final pass waits)
   M=""; T=""
   for i in $(seq 1 120); do
-    M="$(find "$DATA/meetings" -mindepth 1 -maxdepth 1 -type d -newer "$OUT/realcall.start" 2>/dev/null | sort | tail -1)"
+    M="$(newest_call "$OUT/realcall.start")"
     if [ -n "$M" ] && [ -s "$M/outputs/transcript.md" ]; then T="$M/outputs/transcript.md"; break; fi
     if [ -n "$M" ] && [ "$i" -ge 24 ] && [ -s "$M/transcripts/live.txt" ] && grep -q '"cloud_failed"\|"cloud_pending"' "$M/manifest.json" 2>/dev/null; then
       T="$M/transcripts/live.txt"; log 'the final transcript waits for Scribe Cloud; checking the call transcript Scribe shows'; break

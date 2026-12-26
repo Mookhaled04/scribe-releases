@@ -9,7 +9,8 @@
 #
 #   1 onboarding  sign in (local test cloud), First Light, the practice call, the speech files
 #                 downloaded with the app's own button
-#   2 call        Start meeting in the overlay with a recorded two-person call; transcript vs script
+#   2 call        New meeting, Record on the island, a recorded two-person call in the side panel;
+#                 transcript vs script
 #   3 settings    every Settings page, Recording > Detect meeting calls included
 #   4 model       Settings > Transcript > Speech model: switch to the other model (Nano or Standard),
 #                 downloaded from the menu, the top bar pill says ready
@@ -242,7 +243,9 @@ jobs:
           #!/bin/bash
           # check.sh <name> [max WER]: the newest call's transcript against the script (default 0.25)
           # the newest call's final transcript, or its own transcript while the final one waits for Scribe Cloud
-          M="$(ls -td "$DATA"/meetings/*/ 2>/dev/null | head -1)"; M="${M%/}"; T=""
+          # calls live in calls/ since storage v4, in meetings/ before it
+          M=""; T=""
+          for d in $(ls -td "$DATA"/calls/*/ "$DATA"/meetings/*/ 2>/dev/null); do [ -f "$d/manifest.json" ] && { M="${d%/}"; break; }; done
           if [ -s "$M/outputs/transcript.md" ]; then T="$M/outputs/transcript.md"
           elif [ -s "$M/transcripts/live.txt" ] && grep -q '"cloud_failed"\|"cloud_pending"' "$M/manifest.json" 2>/dev/null; then T="$M/transcripts/live.txt"; fi
           [ -n "$T" ] || { echo "::error::$1: no transcript"; exit 1; }
@@ -282,7 +285,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
-      - name: '2 A call from the overlay'
+      - name: '2 A call in the side panel'
         id: call1
         if: always() && steps.onboarding.outcome == 'success'
         run: bash tools/.github/mac-call/ui_test.sh call && bash tools/.github/mac-call/alive.sh 'the first call' && "$RUNNER_TEMP/check.sh" call1
