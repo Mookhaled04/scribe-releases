@@ -241,6 +241,10 @@ case "key":
   let code = CGKeyCode(Int(args[2])!)
   let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true); down?.flags = flags; post(down)
   let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false); up?.flags = []; post(up)   // every key is up again
+case "value":
+  // desk value <label> <seconds>: what a switch says, 1 on or 0 off
+  guard let item = find(args[2], buttonsOnly: true, seconds: args.count > 3 ? Double(args[3])! : 5) else { print("no \(args[2])"); exit(1) }
+  print(text(item.el, kAXValueAttribute).isEmpty ? "\((attr(item.el, kAXValueAttribute) as? NSNumber)?.intValue ?? -1)" : text(item.el, kAXValueAttribute))
 case "hold":
   // desk hold <keycode> <cmd,shift,alt> <seconds>: the key goes down, repeats as a held key does, and comes up
   var held: CGEventFlags = []

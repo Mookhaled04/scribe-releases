@@ -41,6 +41,9 @@ def main(out):
     for name, parts in tracks.items():
         sf.write(out / f"{name}.wav", np.concatenate([lead, *parts, np.zeros(3 * RATE, np.float32)]), RATE)
     (out / "script.txt").write_text("\n".join(t for _, _, t in LINES) + "\n", encoding="utf-8")
+    # each side's own words, for the call that is really recorded (check_transcript.py sides)
+    for side, name in (("mic", "script-you.txt"), ("system", "script-call.txt")):
+        (out / name).write_text("\n".join(t for s, _, t in LINES if s == side) + "\n", encoding="utf-8")
     seconds = len(sf.read(out / "system.wav")[0]) / RATE
     print(json.dumps({"seconds": round(seconds, 1), "lines": len(LINES)}))
 

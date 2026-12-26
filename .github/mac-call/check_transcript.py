@@ -1,5 +1,11 @@
 """Word error rate of the test call's transcript against the spoken script.
-    python check_transcript.py <script.txt> <transcript file> [max_wer]"""
+    python check_transcript.py <script.txt> <transcript file> [max_wer]
+    python check_transcript.py sides <folder with script*.txt> <transcript file> [max]
+
+"sides" is for the call played through the virtual microphone and the speakers. There "your" voice is
+played by an app, and a Mac's call audio is everything its apps play, so the other side's track rightly
+holds your lines too and one score for the whole text only counted those twice. Each side is checked on
+its own: every word that side said has to be in its lines (lost), and nothing nobody said may be (made up)."""
 import re, sys
 from pathlib import Path
 
@@ -39,6 +45,32 @@ def wer(ref, hyp):
             prev, d[j] = d[j], min(d[j] + 1, d[j - 1] + 1, prev + (r != h))
     return d[-1] / max(1, len(ref))
 
+
+def common(a, b):
+    """How many words of a are in b, in order."""
+    row = [0] * (len(b) + 1)
+    for x in a:
+        prev = 0
+        for j, y in enumerate(b, 1):
+            prev, row[j] = row[j], (prev + 1 if x == y else max(row[j], row[j - 1]))
+    return row[-1]
+
+
+def sides(folder, transcript, limit):
+    text = transcript.read_text(encoding="utf-8", errors="replace")
+    everything, ok = words((folder / "script.txt").read_text(encoding="utf-8")), True
+    for label, name in (("You", "script-you.txt"), ("Call", "script-call.txt")):
+        said = words((folder / name).read_text(encoding="utf-8"))
+        heard = words("\n".join(l for l in text.splitlines() if re.match(rf"\s*\[[^\]]*\]\s*(\*\*)?\s*{label}:", l)))
+        lost, made_up = len(said) - common(said, heard), len(heard) - common(heard, everything)
+        score = (lost + made_up) / max(1, len(said))
+        ok = ok and score <= limit
+        print(f"{label}: said {len(said)} words, lost {lost}, made up {made_up}: {score:.1%}  (limit {limit:.0%})")
+    return ok
+
+
+if sys.argv[1] == "sides":
+    sys.exit(0 if sides(Path(sys.argv[2]), Path(sys.argv[3]), float(sys.argv[4]) if len(sys.argv) > 4 else 0.25) else 1)
 
 ref = words(Path(sys.argv[1]).read_text(encoding="utf-8"))
 hyp = words(Path(sys.argv[2]).read_text(encoding="utf-8", errors="replace"))

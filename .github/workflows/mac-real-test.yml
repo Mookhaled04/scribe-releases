@@ -20,9 +20,11 @@
 #                 Meet use) with Hide off, on, and gone; reported, does not block (see the summary)
 #   8 permissions a real recording with no permissions given: the prompts a new user sees
 #   9 real audio   permissions given as in System Settings, then the test call through a virtual
-#                 microphone (BlackHole 2ch) and the speakers (BlackHole 16ch); transcript vs script
+#                 microphone (BlackHole 2ch) and the speakers (BlackHole 16ch); each side vs its script
 #  10 detect      meeting detection switched on in Settings, a stand-in Zoom call starts, Scribe offers
 #                 to record
+#  11 dictation   the key held and a line spoken into TextEdit, without the permission to type and then
+#                 with it (captioned in the film), Esc; then the call's window put beside Scribe
 #
 # Both speech models end up downloaded through the app: the first run fetches the recommended one,
 # test 4 the other, and test 4 ends by checking the menu shows both on the computer. The screen is
@@ -201,6 +203,7 @@ jobs:
             echo "DESK=$RUNNER_TEMP/tools/desk"
             echo "CLOUD_URL=http://127.0.0.1:$SHIM_PORT"
             echo "SHOT=$RUNNER_TEMP/tools/shot"
+            echo "CAPTION=$RUNNER_TEMP/tools/caption"
             echo "PY=$RUNNER_TEMP/venv/bin/python"
             echo "TOOLS=$GITHUB_WORKSPACE/tools/.github/mac-call"
           } >> "$GITHUB_ENV"
@@ -212,6 +215,7 @@ jobs:
         run: |
           swiftc -O tools/.github/mac-call/desk.swift -o "$DESK"
           swiftc -O tools/.github/mac-call/shot.swift -o "$SHOT"
+          swiftc -O tools/.github/mac-call/caption.swift -o "$CAPTION"
           "$DESK" trusted
 
       - name: Local test cloud and test sign-in
@@ -437,7 +441,9 @@ jobs:
           NO_REPLAY=1 bash tools/.github/mac-call/ui_test.sh relaunch
           bash tools/.github/mac-call/ui_test.sh realcall
           bash tools/.github/mac-call/alive.sh 'the real-audio call'
-          "$RUNNER_TEMP/check.sh" realcall 0.35
+          # each side on its own: an app plays "your" voice here, so the call's track holds it too
+          "$PY" tools/.github/mac-call/check_transcript.py sides "$CALL_DIR" "$OUT/transcript-realcall.md" 0.25 | tee "$OUT/wer-realcall.txt"
+          exit "${PIPESTATUS[0]}"
 
       - name: 'Live results after step 9'
         if: always()
@@ -511,7 +517,7 @@ jobs:
             echo "| hold to talk, call beside | ${{ steps.dictate.outcome }} |"
             echo ""; echo "**Hide from screen share:**"; echo '```'; cat "$OUT/share-result.txt" 2>/dev/null || echo 'not run'; echo '```'
             echo "**Permission prompts:**"; echo '```'; cat "$OUT/permissions.txt" 2>/dev/null || echo 'none recorded'; echo '```'
-            for f in "$OUT"/wer-*.txt; do [ -f "$f" ] && echo "" && echo "$(basename "$f"): $(tail -1 "$f")"; done
+            for f in "$OUT"/wer-*.txt; do [ -f "$f" ] && echo "" && echo "$(basename "$f"): $(paste -sd ';' "$f")"; done
             ls "$OUT/crashes" 2>/dev/null | sed 's/^/crash report: /'
           } >> "$GITHUB_STEP_SUMMARY"
 

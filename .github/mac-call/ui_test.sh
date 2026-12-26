@@ -57,6 +57,14 @@ sysallow() {
     else log "permission prompt ($1) has no Allow button"; echo "$1: prompt without Allow ($(grep -o -E 'Open System Settings|Deny' "$OUT/tree/perm-$1.system.txt" | head -1))" >> "$OUT/permissions.txt"; fi
   else log "no permission prompt ($1)"; echo "$1: no prompt" >> "$OUT/permissions.txt"; fi
 }
+# words over the film: what the hand and the voice do right now
+say_on_film() { [ -x "${CAPTION:-}" ] && { "$CAPTION" "$1" "$2" > /dev/null 2>&1 & }; return 0; }
+# TextEdit with one blank page in the middle, its words big enough to read in the film
+textedit_page() { # textedit_page <file>
+  defaults write com.apple.TextEdit NSFixedPitchFont Helvetica; defaults write com.apple.TextEdit NSFixedPitchFontSize -int 24
+  open -a TextEdit "$1"; sleep 4
+  osascript -e 'tell application "System Events" to tell process "TextEdit"' -e 'set position of window 1 to {182, 230}' -e 'set size of window 1 to {660, 300}' -e 'end tell' > /dev/null 2>&1
+}
 quit_app() {
   osascript -e 'tell application id "com.meetscribe.hud" to quit' 2>/dev/null
   for i in $(seq 1 60); do ps -axo command | grep -F "$EXE" | grep -v -e grep -e '--type=' > /dev/null || return 0; sleep 1; done
@@ -208,11 +216,8 @@ onboarding)
       log "SETTINGS TITLE: $(osascript -e 'tell application "System Events" to get name of window 1 of process "System Settings"' 2>&1 | head -1)"
       log "SCRIBE SAYS: $("$DESK" tree | grep -o 'Turn on Scribe under[^	]*' | head -1)"
       osascript -e 'quit app "System Settings"' 2>/dev/null
-      # the switch needs the owner's password: write what it writes
-      DR="$(codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => //p')"
-      printf '%s' "$DR" | csreq -r- -b "$OUT/a.csreq" && HEX="$(xxd -p "$OUT/a.csreq" | tr -d '\n')"
-      sudo sqlite3 '/Library/Application Support/com.apple.TCC/TCC.db' "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, flags) VALUES ('kTCCServiceAccessibility', 'com.meetscribe.hud', 0, 2, 3, 1, X'$HEX', 0);" 2>&1 | tee -a "$OUT/ui-$phase.log"
-      sudo killall tccd 2>/dev/null; killall tccd 2>/dev/null
+      # the switch needs the owner's password: write what it writes, and say so as Settings does
+      bash "$TOOLS/../mac-update/grant_tcc.sh" "$(codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => //p')" accessibility | tee -a "$OUT/ui-$phase.log"
     fi
     if "$DESK" has 'Next' 20 > /dev/null 2>&1; then log 'MAC PAGE: both on'; shot 14-mac-both; press 'Next' 5 mac-next || exit 1
     else log 'MAC PAGE: gone on without all of it'; shot 14-mac-not-both; press 'Not now' 10 mac-not-now || exit 1; fi
@@ -232,13 +237,15 @@ onboarding)
   press 'Play what*' 10 play-first-call; sleep 1; shot 19-first-call-playing; sleep 4
 
   # writing by talking, in an app that is open
-  echo > "$OUT/note.txt"; open -a TextEdit "$OUT/note.txt"; sleep 4
+  echo > "$OUT/note.txt"; textedit_page "$OUT/note.txt"
   press 'Write it by talking' 15 write-by-talking || exit 1
   sleep 3; shot 20-apps
   if "$DESK" has 'Pick one to try it in*|Scribe writes in any app*' 5 > /dev/null 2>&1 && press 'TextEdit' 10 pick-textedit; then
     sleep 6; screencapture -x "$OUT/shots/21-away.png"
     log "IN FRONT: $(osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>&1)"
-    (sleep 1.2; speak write) & "$DESK" hold 49 alt 6; wait
+    say_on_film 7 'Holding ⌥ Space and saying: “Hello Mona, here are the new prices.”'
+    (sleep 1.2; speak write) & v=$!; (sleep 3.5; screencapture -x "$OUT/shots/21-talking.png") & s=$!
+    "$DESK" hold 49 alt 6; wait $v $s
     sleep 8; screencapture -x "$OUT/shots/22-written.png"
     log "TEXTEDIT: $(osascript -e 'tell application "System Events" to get value of text area 1 of scroll area 1 of window 1 of process "TextEdit"' 2>&1 | head -2)"
     if "$DESK" has 'You wrote that with your voice' 40 > /dev/null 2>&1; then
@@ -461,27 +468,35 @@ detect)
 dictate)
   # Hold the key, talk, let go: the words go into another app. First without the permission to type (the
   # words must wait on the clipboard), then with it. Then a call's window is put beside Scribe.
-  WORDS='The quick brown fox jumps over the lazy dog'
+  WORDS='Hi Mona, the new prices are ready. I will send them to you on Friday morning.'
   say -o "$OUT/dictate.wav" --file-format=WAVE --data-format=LEI16@48000 "$WORDS"
   pad() { "$DESK" syspress 'Deny|Not Now' 3 > /dev/null 2>&1; }
   textedit() { # a blank document in front, ready to type in
     osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null; pkill -x TextEdit; sleep 1
-    printf '' > "$OUT/typed-$1.txt"; open -a TextEdit "$OUT/typed-$1.txt"; sleep 4
+    printf '' > "$OUT/typed-$1.txt"; textedit_page "$OUT/typed-$1.txt"
   }
   typed() { DESK_ONLY=com.apple.TextEdit "$DESK" systree | awk -F'\t' '$1 == "AXTextArea" {print $2}'; }
-  talk() { # hold Option+Space while the line plays into the microphone
-    (sleep 1; AUDIODEV="BlackHole 2ch" play -q "$OUT/dictate.wav" > "$OUT/play-dictate.log" 2>&1) &
-    "$DESK" hold 49 alt "${1:-6}"; wait
+  talk() { # talk <seconds> <screenshot>: hold Option+Space while the line plays into the microphone
+    say_on_film "$1" "Holding ⌥ Space and saying: “$WORDS”"
+    (sleep 1; AUDIODEV="BlackHole 2ch" play -q "$OUT/dictate.wav" > "$OUT/play-dictate.log" 2>&1) & local v=$!
+    (sleep 4; screencapture -x "$OUT/shots/$2.png") & local s=$!
+    "$DESK" hold 49 alt "$1"; wait $v $s
   }
-  heard() { echo "$1" | tr 'A-Z' 'a-z' | grep -qE 'quick|brown|fox|lazy'; }
+  heard() { echo "$1" | tr 'A-Z' 'a-z' | grep -qE 'mona|prices|friday|morning'; }
+  # the first run already let Scribe type: take that back, as a person can, and open Scribe again
+  quit_app || exit 1
+  sudo tccutil reset Accessibility com.meetscribe.hud 2>&1 | tee -a "$OUT/ui-$phase.log"
+  bash "$TOOLS/launch.sh"; sleep 12
   settings || exit 1
   press 'AXButton:Dictation' 20 dictation || exit 1
-  sleep 2; press 'AXCheckBox:Dictation' 20 dictation-on || exit 1
+  # on already when the first run tried it: a click would switch it off
+  sleep 2; is_on="$("$DESK" value 'AXCheckBox:Dictation' 20)"; log "the Dictation switch says: $is_on"
+  [ "$is_on" = 1 ] || press 'AXCheckBox:Dictation' 20 dictation-on || exit 1
   sleep 4; sysallow dictation-accessibility 6; pad
   space; waitfor 'Allow Scribe to type' 20 typing-not-allowed || exit 1
   shot 90-dictation-not-allowed
   printf 'before' | pbcopy
-  textedit blocked; talk 6; sleep 1; shot 91-dictated-without-permission
+  textedit blocked; talk 8 91-talking-without-permission; sleep 1; shot 91-dictated-without-permission
   for i in $(seq 1 30); do clip="$(pbpaste)"; [ "$clip" != before ] && break; sleep 1; done
   log "without the permission: clipboard \"$clip\", typed \"$(typed)\""
   heard "$clip" || { log 'FAILED: the words are not on the clipboard'; shot fail-dictate-clipboard; exit 1; }
@@ -490,17 +505,17 @@ dictate)
   for i in $(seq 1 10); do "$DESK" has 'Allow Scribe to type' 1 > /dev/null 2>&1 || { gone=1; break; }; sleep 2; done
   if [ "$gone" = 1 ]; then log 'the permission was noticed without a restart'
   else log 'the permission was not noticed by itself: Scribe is opened again'; quit_app || exit 1; sleep 2; bash "$TOOLS/launch.sh"; sleep 12; fi
-  textedit allowed; talk 10
+  textedit allowed; talk 10 92-talking; say_on_film 5 'The key is up: Scribe types it where the cursor is'
   for i in $(seq 1 30); do words="$(typed)"; [ -n "$words" ] && break; sleep 1; done
-  shot 92-dictated
+  sleep 3; shot 92-dictated
   log "with the permission (10s hold): typed \"$words\""
   heard "$words" || { log 'FAILED: the words were not typed into TextEdit after 10s hold'; exit 1; }
-  fox_n="$(echo "$words" | tr 'A-Z' 'a-z' | grep -o fox | wc -l | tr -d ' ')"
-  log "typed once after 10s hold: $fox_n time(s)"
-  [ "${fox_n:-0}" -le 1 ] || { log "FAILED: 10s hold repeated the take ($fox_n times)"; exit 1; }
+  times="$(echo "$words" | tr 'A-Z' 'a-z' | grep -o friday | wc -l | tr -d ' ')"
+  log "typed once after 10s hold: $times time(s)"
+  [ "${times:-0}" -le 1 ] || { log "FAILED: 10s hold repeated the take ($times times)"; exit 1; }
   # Escape cancels while listening: nothing is typed or pasted into TextEdit
   printf 'cancel-before' | pbcopy
-  textedit cancelled
+  textedit cancelled; say_on_film 7 'Holding ⌥ Space and talking, then Esc: nothing is written'
   (sleep 1; AUDIODEV="BlackHole 2ch" play -q "$OUT/dictate.wav" > "$OUT/play-dictate-cancel.log" 2>&1) &
   p_aud=$!
   ("$DESK" hold 49 alt 5) &
