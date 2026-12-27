@@ -8,7 +8,7 @@ f = wave.open(P + '/ref.wav'); R = f.getframerate()
 ref = env(np.frombuffer(f.readframes(f.getnframes()), np.int16).astype(np.float32).reshape(-1, f.getnchannels()).mean(1) / 32768, R)
 def place(got, part):   # where a part of the speech is in the recording, to 50 ms
     return int(np.argmax(np.correlate(np.minimum(got, .2), np.minimum(part, .2), 'valid'))) / 20
-for v, name in [('a', 'released'), ('b', 'released'), ('c', 'last fix'), ('d', 'last fix'), ('m', 'NEW'), ('n', 'NEW')]:
+for v, name in [('a', 'own size'), ('b', 'own size'), ('c', '1024'), ('d', '1024'), ('m', '2048'), ('n', '2048')]:
     try:
         raw = open(f'{P}/{v}.raw', 'rb').read(); at = raw.index(b'\n'); h = json.loads(raw[:at]); c = h['channels']; body = raw[at + 1:]
         got = env(np.frombuffer(body[:len(body) // (4 * c) * 4 * c], np.float32).reshape(-1, c).max(1), h['rate'])
@@ -19,7 +19,7 @@ for v, name in [('a', 'released'), ('b', 'released'), ('c', 'last fix'), ('d', '
     except Exception as e: print(name, repr(e))
 
 # holes: runs of exact zeros of 3 to 84 ms with sound on both sides (the 50 ms steps above cannot see them)
-for v, name in [('a', 'released'), ('b', 'released'), ('c', 'last fix'), ('d', 'last fix'), ('m', 'NEW'), ('n', 'NEW')]:
+for v, name in [('a', 'own size'), ('b', 'own size'), ('c', '1024'), ('d', '1024'), ('m', '2048'), ('n', '2048')]:
     raw = open(f'{P}/{v}.raw', 'rb').read(); at = raw.index(b'\n'); h = json.loads(raw[:at]); c = h['channels']; body = raw[at + 1:]
     x = np.abs(np.frombuffer(body[:len(body) // (4 * c) * 4 * c], np.float32).reshape(-1, c)).max(1)
     d = np.diff(np.concatenate([[0], (x == 0).astype(np.int8), [0]])); a, b = np.flatnonzero(d == 1), np.flatnonzero(d == -1); ms = (b - a) / h['rate'] * 1000

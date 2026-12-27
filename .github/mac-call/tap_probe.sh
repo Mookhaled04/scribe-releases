@@ -2,7 +2,11 @@
 # tap_probe.sh <scribe-audio-tap.swift>: two taps on the same speech, idle then with every core busy
 set -u
 P="$RUNNER_TEMP/probe"; mkdir -p "$P"; HERE="$(cd "$(dirname "$0")" && pwd)"
-cp "$1" "$P/a.swift"; cp "$2" "$P/p.swift"; cp "$3" "$P/q.swift"; swiftc -O -target arm64-apple-macos14.2 "$P/q.swift" -o "$P/q.bin" || exit 1
+# the same new helper three times, only the piece size differs: the device's own, 1024, 2048
+sed '/kAudioDevicePropertyBufferFrameSize/d; /AudioObjectSetPropertyData(aggregateID/d; /var frames = pieceFrames/d' "$3" > "$P/a.swift"
+sed 's/^let pieceFrames: UInt32 = 4096/let pieceFrames: UInt32 = 1024/' "$3" > "$P/p.swift"
+sed 's/^let pieceFrames: UInt32 = 4096/let pieceFrames: UInt32 = 2048/' "$3" > "$P/q.swift"
+grep -c 'BufferFrameSize' "$P/a.swift"; grep -h '^let pieceFrames' "$P/p.swift" "$P/q.swift"; swiftc -O -target arm64-apple-macos14.2 "$P/q.swift" -o "$P/q.bin" || exit 1
 flags() { :; }
 ALL='a b c d m n'   # a b: the released one, c d: the last fix, m n: the new one
 swiftc -O -target arm64-apple-macos14.2 "$P/a.swift" -o "$P/a.bin" || exit 1
