@@ -34,6 +34,8 @@ for v in $ALL; do
   rm -f "$P/$v.in"; mkfifo "$P/$v.in"; (sleep 110 > "$P/$v.in") &
   open -n -a "$P/Tap$v.app" --stdin "$P/$v.in" --stdout "$P/$v.raw" --stderr "$P/$v.err.txt" --args $(flags $v)
 done
+# from 15 s to 55 s more work than the Mac has cores for, as when the speech model loads and writes
+( sleep 19; for i in $(seq 1 $(( $(sysctl -n hw.ncpu) * 4 ))); do perl -e 'alarm 40; 1 while 1' & done; wait ) &
 sleep 4; date; afplay "$P/ref.wav"; date; ps -axo time,command | grep 'Tap[a-n].app' | grep -v grep | awk '{print "cpu", $1, $2}' | sed 's|/Users.*Tap|Tap|' > "$P/cpu.txt"; sleep 1; pkill -f 'Tap[a-n].app'; sleep 1
 "$RUNNER_TEMP/venv/bin/python" "$HERE/tap_probe.py" "$P" | tee "$P/result.txt"; cat "$P/cpu.txt"; for v in $ALL; do [ $v = d ] || head -2 "$P/$v.err.txt"; done
 log show --last 2m --style compact --predicate 'process == "coreaudiod" AND eventMessage CONTAINS "Overload"' 2>/dev/null | cut -c12-19 | sort | uniq -c | tail -80 > "$P/overload.txt"; echo "overload seconds: $(wc -l < "$P/overload.txt")"
