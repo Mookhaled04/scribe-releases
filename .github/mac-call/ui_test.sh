@@ -71,6 +71,8 @@ say_on_film() { [ -x "${CAPTION:-}" ] && { "$CAPTION" "$1" "$2" > /dev/null 2>&1
 # TextEdit with one blank page in the middle, its words big enough to read in the film
 textedit_page() { # textedit_page <file>
   defaults write com.apple.TextEdit NSFixedPitchFont Helvetica; defaults write com.apple.TextEdit NSFixedPitchFontSize -int 24
+  # never a script command to TextEdit itself: macOS then asks whether the runner may control it, and nobody answers
+  defaults write com.apple.TextEdit ApplePersistenceIgnoreState -bool true; defaults write com.apple.TextEdit NSQuitAlwaysKeepsWindows -bool false
   open -a TextEdit "$1"; sleep 4
   osascript -e 'tell application "System Events" to tell process "TextEdit"' -e 'set position of window 1 to {182, 230}' -e 'set size of window 1 to {660, 300}' -e 'end tell' > /dev/null 2>&1
 }
@@ -281,7 +283,7 @@ onboarding)
   waitfor 'That is all of it*' 30 last || exit 1; sleep 1; shot 24-last
   press 'Open Scribe' 10 open-scribe || exit 1
   sleep 6; shot 25-home
-  osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null
+  pkill -x TextEdit
   log 'ONBOARDING PASSED'
   ;;
 call)
@@ -497,7 +499,7 @@ dictate)
   say -o "$OUT/dictate.wav" --file-format=WAVE --data-format=LEI16@48000 "$WORDS"
   pad() { "$DESK" syspress 'Deny|Not Now' 3 > /dev/null 2>&1; }
   textedit() { # a blank document in front, ready to type in
-    osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null; pkill -x TextEdit; sleep 1
+    pkill -x TextEdit; pkill -x TextEdit; sleep 1
     printf '' > "$OUT/typed-$1.txt"; textedit_page "$OUT/typed-$1.txt"
   }
   typed() { DESK_ONLY=com.apple.TextEdit "$DESK" systree | awk -F'\t' '$1 == "AXTextArea" {print $2}'; }
@@ -564,7 +566,7 @@ dictate)
   log "after Escape cancel: typed \"$cancel_words\", clipboard \"$cancel_clip\""
   [ -z "$cancel_words" ] || { log "FAILED: Escape did not cancel dictation (typed \"$cancel_words\")"; shot fail-dictate-escape; exit 1; }
   [ "$cancel_clip" = 'cancel-before' ] || { log "FAILED: Escape cancel overwrote clipboard (\"$cancel_clip\")"; shot fail-dictate-escape; exit 1; }
-  osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null; pkill -x TextEdit
+  pkill -x TextEdit; pkill -x TextEdit
   log 'DICTATION PASSED'
   # the call's window beside Scribe: the stand-in Zoom, during a call (normal, minimized restore, full-screen refusal)
   start_call 93-beside || exit 1
