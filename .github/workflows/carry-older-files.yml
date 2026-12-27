@@ -1,0 +1,39 @@
+# 0.5 apps read only the newest release and show an error when their system's update feed is not on
+# it (0.8 fixes that). So a release that starts without a system carries that system's last files.
+# Adds only what is missing; a system's real files replace the feed when they come.
+name: Carry older files
+on:
+  push:
+    branches: [carry-older-files]
+permissions:
+  contents: write
+jobs:
+  carry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FROM: v0.5.0-daybreak.2
+      TO: v0.8.0-daybreak.1
+      R: ${{ github.repository }}
+    steps:
+      - run: |
+          set -euo pipefail
+          has() { gh release view "$TO" -R "$R" --json assets --jq '.assets[].name' | grep -qx "$1"; }
+          carry() { # <feed that says the system is there> <patterns...>
+            if has "$1"; then echo "$1 is already on $TO: nothing to carry"; return; fi
+            local dir="$RUNNER_TEMP/$1" args=(); shift; mkdir -p "$dir"
+            for p in "$@"; do args+=(-p "$p"); done
+            gh release download "$FROM" -R "$R" "${args[@]}" -D "$dir"
+            # the packages first, the feeds last: no app reads a feed whose file is not there yet
+            find "$dir" -type f ! -name '*.yml' -print0 | xargs -0 gh release upload "$TO" -R "$R"
+            find "$dir" -type f -name '*.yml' -print0 | xargs -0 gh release upload "$TO" -R "$R"
+            ls -la "$dir"
+          }
+          carry daybreak-mac.yml daybreak-mac.yml latest-mac.yml '*-arm64-mac.zip' '*-arm64-mac.zip.blockmap'
+          carry daybreak-linux.yml daybreak-linux.yml latest-linux.yml '*.rpm' '*.deb' '*.pkg.tar.zst'
+          for f in daybreak daybreak-linux daybreak-mac; do
+            gh release download "$TO" -R "$R" -p "$f.yml" -O feed.yml --clobber
+            for u in $(sed -n 's/^ *- url: //p' feed.yml); do has "$u" && echo "$f.yml -> $u is there" || { echo "::error::$f.yml names $u, which is not on $TO"; exit 1; }; done
+          done
+          gh release view "$TO" -R "$R" --json isDraft --jq '"draft: \(.isDraft)"'
