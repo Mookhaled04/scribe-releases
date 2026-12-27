@@ -1,0 +1,27 @@
+# Which way makes Windows show Scribe's new icon after an update from 0.5?
+name: Windows icon test
+on:
+  push:
+    branches: [win-icon-test-2]
+permissions:
+  contents: read
+jobs:
+  icon:
+    strategy: { fail-fast: false, matrix: { how: [app-code] } }
+    name: ${{ matrix.how }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults: { run: { shell: pwsh } }
+    env: { GH_TOKEN: '${{ github.token }}', HOW: '${{ matrix.how }}' }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - run: |
+          mkdir old, new, shots | Out-Null
+          gh release download v0.5.0-daybreak.1 -R $env:GITHUB_REPOSITORY -p 'Meet-Scribe-Setup-*.exe' -D old
+          gh release download v0.8.0-daybreak.1 -R $env:GITHUB_REPOSITORY -p 'Meet-Scribe-Setup-*.exe' -D new
+          npm init -y > $null; npm i koffi@3.3.1 --no-audit --no-fund
+          ./icon.ps1
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: { name: 'icon-${{ matrix.how }}', path: shots }
