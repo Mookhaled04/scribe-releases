@@ -3,19 +3,26 @@ $ErrorActionPreference = 'Stop'
 $data = Join-Path $env:APPDATA 'Scribe'; $ud = Join-Path $env:APPDATA 'Meet Scribe'; $app = Join-Path $env:LOCALAPPDATA 'Programs\Scribe\Meet Scribe.exe'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 function Shot($n) { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($i); try { $g.CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save("$PWD\shots\$n.png") } catch { "no picture: $_" } }
-function Setup($file, $extra) { $p = Start-Process $file -ArgumentList (@('/S', '/currentuser') + $extra) -PassThru; if (-not $p.WaitForExit(240000)) { throw "$file did not finish" }; if ($p.ExitCode) { throw "$file exited $($p.ExitCode)" } }
+# the same command line as our setup window (installer-ui/Setup.cs): /D= last and unquoted
+$dir = Split-Path $app
+function Setup($file, $first) {
+  $p = Start-Process $file -ArgumentList "$first/S /currentuser /D=$dir" -PassThru -Wait
+  "setup $(Split-Path -Leaf $file) exit $($p.ExitCode)"
+  if ($p.ExitCode -ne 0) { throw "$file exited $($p.ExitCode)" }
+  if (-not (Test-Path $app)) { Get-ChildItem (Split-Path $dir) -ErrorAction SilentlyContinue | Out-String; throw "$file installed nothing in $dir" }
+}
 function CloseApp { Get-Process 'Meet Scribe' -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 4 }
 function Logs($n) { New-Item -ItemType Directory -Force "shots\$n" | Out-Null; Get-ChildItem "$data\logs", $ud -Filter *.log -Recurse -ErrorAction SilentlyContinue | Copy-Item -Destination "shots\$n" -ErrorAction SilentlyContinue; Copy-Item "$data\logs\migration-v4.json" "shots\$n" -ErrorAction SilentlyContinue }
 if ($Kind -eq 'update') {
   python win-update-test\old_library.py make $data
-  Setup (Get-Item old\*.exe).FullName @()
+  Setup (Get-Item old\*.exe).FullName ''
   "installed: $((Get-Item $app).VersionInfo.ProductVersion)"
   Start-Process $app; Start-Sleep 40; Shot '1-old'
   if (-not (Get-Process 'Meet Scribe' -ErrorAction SilentlyContinue)) { throw 'the old Scribe did not stay open' }
   Get-Content "$ud\last-version.json" -ErrorAction SilentlyContinue
   CloseApp; Logs 'old'
-  Setup (Get-Item new\*.exe).FullName @('--updated')   # as electron-updater runs it
-} else { Setup (Get-Item new\*.exe).FullName @() }
+  Setup (Get-Item new\*.exe).FullName '--updated '   # as electron-updater runs it
+} else { Setup (Get-Item new\*.exe).FullName '' }
 CloseApp
 $before = Get-Date
 Start-Process $app
