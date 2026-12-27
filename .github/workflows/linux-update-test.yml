@@ -1,0 +1,47 @@
+# Installs the public 0.5 on Ubuntu and Fedora with made-up calls, updates it to the packages a
+# Release run built (not public yet), opens it, and checks every call.
+name: Linux update test
+on:
+  push:
+    branches: [linux-update-test]
+permissions:
+  contents: read
+  actions: read
+env:
+  OLD: v0.5.0-daybreak.1
+  VERSION: 0.8.0-daybreak.1
+  BUILD_RUN: '52056545537'
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - run: |
+          mkdir old new shots
+          gh release download "$OLD" -R "$GITHUB_REPOSITORY" -p '*-amd64.deb' -D old
+          gh run download "$BUILD_RUN" -R "$GITHUB_REPOSITORY" -n "meet-scribe-$VERSION-linux" -D new
+          sudo apt-get update -qq; sudo apt-get install -y -qq xvfb imagemagick dbus-x11 > /dev/null
+          bash linux-update-test/run.sh "sudo apt-get install -y -qq" "$(ls old/*.deb)" "$(find new -name '*.deb')"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: { name: ubuntu, path: shots }
+  fedora:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    container: { image: 'fedora:43', options: --shm-size=1g }
+    steps:
+      - run: dnf install -y -q git gh xorg-x11-server-Xvfb ImageMagick dbus-x11 procps-ng python3 findutils > /dev/null
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - run: |
+          mkdir old new shots
+          gh release download "$OLD" -R "$GITHUB_REPOSITORY" -p '*.rpm' -D old
+          gh run download "$BUILD_RUN" -R "$GITHUB_REPOSITORY" -n "meet-scribe-$VERSION-linux" -D new
+          useradd -m tester; chown -R tester shots
+          bash linux-update-test/run.sh "dnf install -y -q" "$(ls old/*.rpm)" "$(find new -name '*.rpm')" tester
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: { name: fedora, path: shots }
