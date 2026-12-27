@@ -552,7 +552,9 @@ dictate)
   if [ "$gone" = 1 ]; then log 'the permission was noticed without a restart'
   else log 'the permission was not noticed by itself: Scribe is opened again'; quit_app || exit 1; sleep 2; bash "$TOOLS/launch.sh"; sleep 12; fi
   textedit allowed; talk 10 92-talking; say_on_film 5 'The key is up: Scribe types it where the cursor is'
-  for i in $(seq 1 30); do words="$(typed)"; [ -n "$words" ] && break; sleep 1; done
+  # as long as Scribe gives a take itself (90 s): a call kept in the background held a macOS 27 Mac up for a minute
+  asked=$(date +%s); for i in $(seq 1 90); do words="$(typed)"; [ -n "$words" ] && break; [ $(( $(date +%s) - asked )) -ge 90 ] && break; sleep 1; done
+  log "typed words took $(( $(date +%s) - asked )) s after the key came up"
   sleep 3; shot 92-dictated
   log "with the permission (10s hold): typed \"$words\""
   heard "$words" || { log 'FAILED: the words were not typed into TextEdit after 10s hold'; exit 1; }
