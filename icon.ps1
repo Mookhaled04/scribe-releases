@@ -8,7 +8,6 @@ function OpenApp($n) { Start-Process $app; Start-Sleep 14; Bar $n; CloseApp }
 function Setup($f, $first) { $p = Start-Process $f -ArgumentList "$first/S /currentuser /D=$dir" -PassThru -Wait; if ($p.ExitCode) { throw "setup $($p.ExitCode)" } }
 Setup (Get-Item old\*.exe).FullName ''; OpenApp '0-old-version'
 Setup (Get-Item new\*.exe).FullName '--updated '; CloseApp; OpenApp '1-updated-nothing-done'
-Start-Process $app; Start-Sleep 14; Bar '2-open-before'
-node -e "const {refreshShellIcons:r}=require('./icon_refresh.js');console.log('asked',r({log:(...a)=>{console.log(...a);process.exit(0)}}));setTimeout(()=>{console.log('no answer in 20 s');process.exit(1)},20000)"
-if ($LASTEXITCODE) { throw 'the refresh did not finish' }
-Start-Sleep 6; Bar '3-still-open-after'; CloseApp; OpenApp '4-opened-again'
+# as the app does it: ask Windows, and open the window at once, with no pause
+node -e "const {refreshShellIcons:r}=require('./icon_refresh.js');r({log:(...a)=>{console.log(...a)}});require('child_process').spawn(process.argv[1],{detached:true,stdio:'ignore'}).unref()" "$app"
+Start-Sleep 14; Bar '2-first-launch-with-the-fix'; CloseApp

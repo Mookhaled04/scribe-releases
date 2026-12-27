@@ -4,8 +4,19 @@
 // Meet Scribe.exe at the same path, so the taskbar, Start and the desktop kept the old icon (0.5 to
 // 0.8, 2026-12-27). This tells Windows that icons changed. Naming only Scribe's own files did not
 // help (SHCNE_UPDATEITEM); the general notice did, on a clean Windows with the released installers.
+const fs = require('node:fs');
+const path = require('node:path');
+
 const SHCNE_ASSOCCHANGED = 0x08000000;
 const SHCNF_FLUSH = 0x1000;
+
+/** The first launch after an update. src/updater.js writes the new version there a little later. */
+function isNewVersion(userDataDir, version) {
+  try {
+    const last = JSON.parse(fs.readFileSync(path.join(userDataDir, 'last-version.json'), 'utf8')).version;
+    return Boolean(last) && last !== version;
+  } catch { return false; }   // a new install: Windows has no old icon of it
+}
 
 /** Ask Windows to read its icons again. Off the main thread: the flush waits for the shell. */
 function refreshShellIcons({ platform = process.platform, load = () => require('koffi').load('shell32.dll'), log = () => {} } = {}) {
@@ -20,4 +31,4 @@ function refreshShellIcons({ platform = process.platform, load = () => require('
   }
 }
 
-module.exports = { refreshShellIcons };
+module.exports = { isNewVersion, refreshShellIcons };
