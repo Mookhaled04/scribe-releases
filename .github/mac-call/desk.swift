@@ -271,7 +271,8 @@ case "loop":
   let box = CGRect(x: Double(args[2])!, y: Double(args[3])!, width: Double(args[4])!, height: Double(args[5])!)
   func on(_ i: Int) -> CGPoint {
     let a = Double(i) / 48 * 2 * Double.pi - Double.pi / 2
-    return CGPoint(x: box.midX + box.width / 2 * cos(a), y: box.midY + box.height / 2 * sin(a))
+    let across: Double = cos(a), down: Double = sin(a)
+    return CGPoint(x: Double(box.midX) + Double(box.width) / 2 * across, y: Double(box.midY) + Double(box.height) / 2 * down)
   }
   func mouse(_ type: CGEventType, _ at: CGPoint) {
     let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: .left)
