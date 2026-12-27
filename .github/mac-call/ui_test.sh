@@ -626,7 +626,10 @@ dictate)
   PEN_IMG="$OUT/pen-clip-test.png"
   cp "$OUT/shots/92-dictated.png" "$PEN_IMG"
   files_req="$(node -e 'console.log(JSON.stringify({id:1,cmd:"files",paths:[process.argv[1]]}))' "$PEN_IMG")"
-  files_out="$((printf '%s\n' "$files_req"; sleep 1; printf '{"id":2,"cmd":"quit"}\n'; sleep 0.5) | "$HELPER" 2>&1)"
+  # its input stays open until it has answered, up to 20 s, as the app keeps it: a slow Mac was still starting it after 1.5 s
+  : > "$OUT/helper-files.txt"
+  (printf '%s\n' "$files_req"; for i in $(seq 1 40); do grep -q '"ok"' "$OUT/helper-files.txt" && break; sleep 0.5; done; printf '{"id":2,"cmd":"quit"}\n'; sleep 0.5) | "$HELPER" > "$OUT/helper-files.txt" 2>&1
+  files_out="$(cat "$OUT/helper-files.txt")"
   log "helper files reply: $(echo "$files_out" | tr '\n' ' ')"
   echo "$files_out" | grep -q '"ok":true' || { log 'FAILED: scribe-mac-helper files command did not return ok:true'; exit 1; }
   pb_files="$("$DESK" pbfiles)"
