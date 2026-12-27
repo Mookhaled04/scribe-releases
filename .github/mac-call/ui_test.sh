@@ -18,6 +18,9 @@ mkdir -p "$OUT/shots" "$OUT/tree"
 log() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$OUT/ui-$phase.log"; }
 # a runner's screen capture can stop answering: one screenshot then waited 107 minutes, until the job was cancelled.
 # Twenty seconds, then go on without that picture and start macOS's capture service again
+# TextEdit stopped answering on macOS 26 and one of these waited 20 minutes (two runs, 2026-12-27)
+osascript() { perl -e 'alarm 20; exec @ARGV' /usr/bin/osascript "$@"; }
+open() { perl -e 'alarm 30; exec @ARGV' /usr/bin/open "$@"; }
 screencapture() {
   perl -e 'alarm 20; exec @ARGV' /usr/sbin/screencapture "$@" 2>/dev/null && return 0
   log "no screenshot (${*: -1}): macOS did not answer"; killall replayd 2>/dev/null; return 0
