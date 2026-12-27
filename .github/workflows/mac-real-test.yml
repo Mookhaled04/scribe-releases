@@ -496,7 +496,7 @@ jobs:
         if: always() && steps.onboarding.outcome == 'success'
         run: |
           if [ ! -x "$APP/Contents/Resources/engine/bin/scribe-mac-helper" ]; then echo 'this build has no Mac helper: skipped'; exit 0; fi
-          bash tools/.github/mac-call/ui_test.sh modes && bash tools/.github/mac-call/alive.sh 'the dictation modes'
+          bash tools/.github/mac-call/ui_test.sh pen && bash tools/.github/mac-call/alive.sh 'the pen'
 
       - name: 'Live results after step 11'
         if: always()

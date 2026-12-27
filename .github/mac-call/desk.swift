@@ -266,6 +266,25 @@ case "hold":
   send(true, false); usleep(400_000)
   while Date() < until { send(true, true); usleep(80_000) }
   send(false, false); usleep(60_000)
+case "loop":
+  // desk loop <x> <y> <width> <height>: Shift goes down, the mouse draws a loop round that box, Shift comes up
+  let box = CGRect(x: Double(args[2])!, y: Double(args[3])!, width: Double(args[4])!, height: Double(args[5])!)
+  func on(_ i: Int) -> CGPoint {
+    let a = Double(i) / 48 * 2 * Double.pi - Double.pi / 2
+    return CGPoint(x: box.midX + box.width / 2 * cos(a), y: box.midY + box.height / 2 * sin(a))
+  }
+  func mouse(_ type: CGEventType, _ at: CGPoint) {
+    let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: .left)
+    e?.flags = .maskShift; e?.post(tap: .cghidEventTap)
+  }
+  mouse(.mouseMoved, on(0)); usleep(150_000)
+  let shiftDown = CGEvent(keyboardEventSource: nil, virtualKey: 56, keyDown: true); shiftDown?.flags = .maskShift; shiftDown?.post(tap: .cghidEventTap)
+  usleep(500_000)
+  mouse(.leftMouseDown, on(0)); usleep(40_000)
+  for i in 1...49 { mouse(.leftMouseDragged, on(i)); usleep(25_000) }
+  mouse(.leftMouseUp, on(49)); usleep(200_000)
+  let shiftUp = CGEvent(keyboardEventSource: nil, virtualKey: 56, keyDown: false); shiftUp?.flags = []; shiftUp?.post(tap: .cghidEventTap)
+  usleep(60_000)
 case "taps":
   // desk taps <keycode> <cmd,shift,alt> <times> [ms between]: short presses, 80 ms each
   var tapped: CGEventFlags = []

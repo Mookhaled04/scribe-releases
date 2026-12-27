@@ -487,6 +487,55 @@ detect)
   sleep 8; shot 83-zoom-call-ended
   log 'DETECTION PASSED'
   ;;
+pen)
+  # The pen: Option+P and talk, hold Shift to draw on the screen, Option+P again to finish
+  quit_app || exit 1
+  DR="$(codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => //p')"
+  # screenshots of what you circle need Screen Recording, as System Settings gives it; typing was allowed in the first run
+  bash "$TOOLS/../mac-update/grant_tcc.sh" "$DR" | tee "$OUT/tcc.txt"
+  bash "$TOOLS/launch.sh"; sleep 15; space
+  say -o "$OUT/one.wav" --file-format=WAVE --data-format=LEI16@48000 'Look at this price here. It is too high for Mona. Please change it before Friday.'
+  say -o "$OUT/two.wav" --file-format=WAVE --data-format=LEI16@48000 'The first plan is good, so keep it as it is. The third price is too high for Mona. Please change it before Friday.'
+  T="$OUT/pen.txt"; : > "$T"; bad=0; n=0; TAKES="$HOME/Library/Application Support/Meet Scribe/annotations"
+  typed() { DESK_ONLY=com.apple.TextEdit "$DESK" systree | awk -F'\t' '$1 == "AXTextArea" {print $2}'; }
+  whole() { osascript -e 'tell application "TextEdit" to get text of document 1' 2>/dev/null; }
+  folders() { ls "$TAKES" 2>/dev/null | grep -c scribe-annotate-; }
+  page() { # three prices to draw on, the cursor on the empty line under them
+    osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null; pkill -x TextEdit; sleep 1
+    n=$((n + 1)); printf '{\\rtf1\\ansi{\\fonttbl\\f0 Helvetica;}\\f0\\fs48 Plan A: 10 dollars\\par Plan B: 20 dollars\\par Plan C: 40 dollars\\par \\par }' > "$OUT/prices-$n.rtf"
+    textedit_page "$OUT/prices-$n.rtf"; "$DESK" key 125 cmd; sleep 1
+    was="$(folders)"
+  }
+  verdict() { # verdict <what> <pictures expected>
+    local i got='' new='' pics=0 ok=no want="$2"
+    for i in $(seq 1 60); do [ "$want" = 0 ] && { sleep 14; break; }; [ "$(folders)" -gt "$was" ] && whole | grep -qi 'friday' && break; sleep 1; done
+    sleep 4; got="$(whole | tr '\n' ' ')"
+    if [ "$(folders)" -gt "$was" ]; then
+      new="$TAKES/$(ls -t "$TAKES" | grep -m1 scribe-annotate-)"; pics="$(ls "$new/frames" 2>/dev/null | grep -c jpg)"
+      mkdir -p "$OUT/pen-$n"; cp -R "$new/." "$OUT/pen-$n/" 2>/dev/null
+    fi
+    if [ "$want" = 0 ]; then [ "$(folders)" = "$was" ] && ! echo "$got" | grep -qi friday && ok=yes
+    else [ "$pics" = "$want" ] && echo "$got" | grep -qi mona && echo "$got" | grep -qi friday && ok=yes; fi
+    shot "p-$n-result"; [ "$ok" = yes ] && ok=PASS || { ok=FAIL; bad=1; }
+    printf '%s | %s | pictures: %s of %s | page: %s\n' "$ok" "$1" "$pics" "$want" "$(echo "$got" | cut -c1-600)" >> "$T"; log "$ok: $1, $pics of $want pictures"
+  }
+  voice() { AUDIODEV="BlackHole 2ch" play -q "$OUT/$1.wav" > /dev/null 2>&1; }
+  page; say_on_film 10 'Pen: ⌥P, talking, holding Shift to circle the price, then ⌥P'
+  "$DESK" taps 35 alt 1; sleep 1.5; screencapture -x "$OUT/shots/p-1-pen-out.png"
+  voice one & v=$!; sleep 1; "$DESK" loop 178 312 262 44; screencapture -x "$OUT/shots/p-1-drawn.png"; wait $v; sleep 1
+  "$DESK" taps 35 alt 1; verdict 'one circle while talking' 1
+  page; say_on_film 12 'Pen: two circles in one go'
+  "$DESK" taps 35 alt 1; sleep 1.5
+  voice two & v=$!; sleep 0.6; "$DESK" loop 178 254 262 44; sleep 1; "$DESK" loop 178 312 262 44; screencapture -x "$OUT/shots/p-2-drawn.png"; wait $v; sleep 1
+  "$DESK" taps 35 alt 1; verdict 'two circles in one go' 2
+  page; say_on_film 8 'Pen: a circle, then Esc throws it away'
+  "$DESK" taps 35 alt 1; sleep 1.5
+  voice one & v=$!; sleep 1; "$DESK" loop 178 312 262 44; sleep 0.5; "$DESK" key 53; wait $v; verdict 'a circle, then Esc' 0
+  osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null
+  cat "$T" | tee -a "$GITHUB_STEP_SUMMARY"
+  [ "$bad" = 0 ] || { log 'PEN FAILED'; exit 1; }
+  log 'PEN PASSED'
+  ;;
 modes)
   # The four ways the dictation key can work, each picked in Settings, each pressed right and pressed wrong
   A='Hi Mona, the new prices are ready.'; B='I will send them to you on Friday morning.'
