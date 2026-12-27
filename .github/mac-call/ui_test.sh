@@ -101,6 +101,11 @@ start_call() { # start_call <step name>
   sleep 1; shot "$1-start-card"
   # since 0.5.0-daybreak.3 New meeting starts the call by itself, with Cancel for its first seconds
   "$DESK" has 'Cancel|End|End the call|End meeting|I understand, start' 8 > /dev/null 2>&1 && { log 'New meeting started the call'; return 0; }
+  # the companion can pass over the button as the start card opens: a person presses again, and each miss is in the log
+  local k; for k in 1 2; do
+    if out="$("$DESK" press 'Record|Start meeting' 30)"; then log "$out"; return 0; fi
+    log "MISSED Record (try $k): $out"; shot "$1-record-miss-$k"; sleep 3
+  done
   press 'Record|Start meeting' 30 "$1-record"
 }
 # "Put the call beside it" is in the side window's menu. This tool brings Scribe forward before each click, and
@@ -271,12 +276,15 @@ onboarding)
     say_on_film 7 'Holding ⌥ Space and saying: “Hello Mona, here are the new prices.”'
     (sleep 1.2; speak write) & v=$!; (sleep 3.5; screencapture -x "$OUT/shots/21-talking.png") & s=$!
     "$DESK" hold 49 alt 6; wait $v $s
-    sleep 8; screencapture -x "$OUT/shots/22-written.png"
+    # the words first, up to 60 s on a slow Mac: the check below brings Scribe to the front, and words that come
+    # after that have no page to go to
+    for i in $(seq 1 60); do grep -q . <<< "$(DESK_ONLY=com.apple.TextEdit "$DESK" systree | awk -F'\t' '$1 == "AXTextArea" && $2 != "" {print $2}')" && break; sleep 1; done
+    log "the words took $((i + 0)) s after the key came up"; screencapture -x "$OUT/shots/22-written.png"
     log "TEXTEDIT: $(osascript -e 'tell application "System Events" to get value of text area 1 of scroll area 1 of window 1 of process "TextEdit"' 2>&1 | head -2)"
     if "$DESK" has 'You wrote that with your voice' 40 > /dev/null 2>&1; then
       sleep 2; shot 23-you-wrote-that; log 'DICTATION IN THE FIRST RUN: worked'
       press 'Next' 10 wrote-next || exit 1
-    else log 'DICTATION IN THE FIRST RUN: nothing came back'; shot 23-nothing-written; press 'Later' 10 away-later || exit 1; fi
+    else log 'DICTATION IN THE FIRST RUN: FAILED, nothing came back'; shot 23-nothing-written; exit 1; fi
   else
     log 'no app page (typing is still off)'; optional 'Not now' 3; optional 'Later' 3
   fi
