@@ -1,0 +1,66 @@
+# Manual Linux build speed & packaging test (no release publication).
+name: Linux build test
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or commit of Mookhaled04/meet-scribe'
+        required: true
+        default: ci/faster-linux-build
+
+permissions:
+  contents: read
+
+jobs:
+  linux-build-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Mookhaled04/meet-scribe
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+
+      - name: Build folder
+        run: echo "BUILD_ROOT=$RUNNER_TEMP/scribe-build" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+
+      - name: Packaging tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rpm libarchive-tools zstd xvfb
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h "$RUNNER_TEMP"
+
+      - name: Cache downloads
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        with:
+          path: |
+            ${{ env.BUILD_ROOT }}/downloads
+            ${{ env.BUILD_ROOT }}/cache/electron-builder
+          key: linux-build-${{ hashFiles('scripts/build_linux.sh', 'hud-electron/package-lock.json') }}
+          restore-keys: linux-build-
+
+      - name: Build and time Linux packages
+        run: |
+          t0=$(date +%s)
+          scripts/build_linux.sh --build-root "$BUILD_ROOT"
+          t1=$(date +%s)
+          echo "=== TOTAL build_linux.sh: $((t1 - t0))s ==="
+          VERSION="$(node -p "require('./hud-electron/package.json').version")"
+          OUT="$BUILD_ROOT/$VERSION"
+          ls -lh "$OUT"/*.rpm "$OUT"/*.pkg.tar.zst "$OUT"/*.deb "$OUT/latest-linux.yml"
+          file "$OUT"/*.rpm "$OUT"/*.pkg.tar.zst "$OUT"/*.deb
+          echo "=== latest-linux.yml ==="
+          cat "$OUT/latest-linux.yml"
+          # Verify publish_linux.sh's own grep checks pass
+          grep -q "meet-scribe-$VERSION.x86_64.rpm" "$OUT/latest-linux.yml"
+          grep -q "meet-scribe-$VERSION-x86_64.pkg.tar.zst" "$OUT/latest-linux.yml"
+          grep -q "meet-scribe-$VERSION-amd64.deb" "$OUT/latest-linux.yml"
+          grep -q "^version: $VERSION$" "$OUT/latest-linux.yml"
+          echo "=== ALL LINUX PACKAGE & FEED CHECKS PASSED ==="
