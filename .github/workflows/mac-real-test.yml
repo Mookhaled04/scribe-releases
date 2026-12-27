@@ -63,10 +63,10 @@ on:
         type: boolean
         default: true
       video:
-        description: 'Screen video: off (fastest, screenshots kept), on-failure (encode only if a step fails), always'
+        description: 'Screen video: none (fastest, screenshots kept), on-failure (encode only if a step fails), always'
         type: choice
-        options: [off, on-failure, always]
-        default: off
+        options: ['none', 'on-failure', 'always']
+        default: 'none'
   workflow_call:
     inputs:
       ref:
@@ -95,7 +95,7 @@ on:
       video:
         type: string
         required: false
-        default: off
+        default: 'none'
     secrets:
       SOURCE_READ_TOKEN:
         required: true
@@ -117,7 +117,7 @@ jobs:
     env:
       SHIM_PORT: '47811'
       SKIP: ${{ matrix.shard == 'core' && '8,9,10,11' || (matrix.shard == 'audio' && '2,3,4,5,6,7,11' || (matrix.shard == 'dictate' && '2,3,4,5,6,7,8,9,10' || inputs.skip)) }}
-      VIDEO_MODE: ${{ inputs.video || 'off' }}
+      VIDEO_MODE: ${{ inputs.video || 'none' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -292,7 +292,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/check.sh"
 
       - name: Record the screen (smooth video)
-        if: env.VIDEO_MODE != 'off'
+        if: env.VIDEO_MODE != 'none'
         run: |
           nohup bash tools/.github/mac-call/record.sh "$RUNNER_TEMP/video" > /dev/null 2>&1 &
           sleep 6; echo "recording with: $(cat "$RUNNER_TEMP/video/method" 2>/dev/null)" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -583,7 +583,7 @@ jobs:
         run: |
           if [ "$VIDEO_MODE" = always ] || { [ "$VIDEO_MODE" = on-failure ] && [ "$JOB_STATUS" != success ]; }; then
             bash tools/.github/mac-call/record_finish.sh "$RUNNER_TEMP/video" "$OUT/real-app.mp4" | tee -a "$GITHUB_STEP_SUMMARY"
-          elif [ "$VIDEO_MODE" != off ]; then
+          elif [ "$VIDEO_MODE" != none ]; then
             touch "$RUNNER_TEMP/video/stop" 2>/dev/null || true
             echo 'video skipped (all steps passed)' | tee -a "$GITHUB_STEP_SUMMARY"
           fi
