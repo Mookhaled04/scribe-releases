@@ -32,6 +32,9 @@ jobs:
           }
           carry daybreak-mac.yml daybreak-mac.yml latest-mac.yml '*-arm64-mac.zip' '*-arm64-mac.zip.blockmap'
           carry daybreak-linux.yml daybreak-linux.yml latest-linux.yml '*.rpm' '*.deb' '*.pkg.tar.zst'
+          # the Mac feed names the .dmg too
+          dmg=Meet-Scribe-0.5.0-daybreak.2-arm64.dmg
+          has "$dmg" || { gh release download "$FROM" -R "$R" -p "$dmg" -D "$RUNNER_TEMP"; gh release upload "$TO" -R "$R" "$RUNNER_TEMP/$dmg"; }
           for f in daybreak daybreak-linux daybreak-mac; do
             gh release download "$TO" -R "$R" -p "$f.yml" -O feed.yml --clobber
             for u in $(sed -n 's/^ *- url: //p' feed.yml); do has "$u" && echo "$f.yml -> $u is there" || { echo "::error::$f.yml names $u, which is not on $TO"; exit 1; }; done
