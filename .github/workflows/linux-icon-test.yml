@@ -1,0 +1,22 @@
+name: Linux icon test
+on:
+  push:
+    branches: [linux-icon-test]
+permissions:
+  contents: read
+env: { GH_TOKEN: '${{ github.token }}' }
+jobs:
+  icon:
+    strategy: { fail-fast: false, matrix: { include: [ { n: ubuntu, image: 'ubuntu:24.04', p: '*-amd64.deb', i: 'apt-get install -y -qq' }, { n: fedora, image: 'fedora:43', p: '*.rpm', i: 'dnf install -y -q' } ] } }
+    name: ${{ matrix.n }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - run: |
+          gh release download v0.5.0-daybreak.1 -R "$GITHUB_REPOSITORY" -p '${{ matrix.p }}' -D old
+          gh release download v0.8.0-daybreak.1 -R "$GITHUB_REPOSITORY" -p '${{ matrix.p }}' -D new
+          docker run --rm -v "$PWD:/w" -w /w '${{ matrix.image }}' bash -c '
+            if command -v apt-get >/dev/null; then apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-gi gir1.2-gtk-3.0 >/dev/null 2>&1; else dnf install -y -q python3-gobject gtk3 >/dev/null 2>&1; fi
+            bash linux-icon.sh "${{ matrix.i }}" ./old/* ./new/*' 2>&1 | grep -v "^debconf\|^dpkg-preconf"
