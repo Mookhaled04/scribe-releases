@@ -169,7 +169,7 @@ case "syshas", "syspress":
   else { print("found \(f.role) \"\(f.label)\" (system)") }
 case "systree":
   systemWide = true
-  let lines = collect().map { "\($0.role)\t\($0.label.replacingOccurrences(of: "\n", with: " ").prefix(120))" }
+  let lines = collect().map { "\($0.role)\t\($0.label.replacingOccurrences(of: "\n", with: " ").prefix($0.role == "AXTextArea" ? 4000 : 120))" }
   print(lines.joined(separator: "\n"))
 case "click":
   click(CGPoint(x: Double(args[2])!, y: Double(args[3])!))

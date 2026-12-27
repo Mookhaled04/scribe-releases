@@ -525,6 +525,8 @@ pen)
     printf '%s | %s | pictures: %s of %s | page: %s\n' "$ok" "$1" "$pics" "$want" "$(echo "$got" | cut -c1-600)" >> "$T"; log "$ok: $1, $pics of $want pictures"
   }
   voice() { AUDIODEV="BlackHole 2ch" play -q "$OUT/$1.wav" > /dev/null 2>&1; }
+  # macOS asks once whether Scribe may see the screen without its window picker: answered as a person would, before the takes
+  page; "$DESK" taps 35 alt 1; sleep 3; sysallow pen-screen 20; sleep 1; "$DESK" taps 35 alt 1; sleep 12
   page; say_on_film 10 'Pen: ⌥P, talking, holding Shift to circle the price, then ⌥P'
   "$DESK" taps 35 alt 1; sleep 1.5; screencapture -x "$OUT/shots/p-1-pen-out.png"
   voice one & v=$!; sleep 1; "$DESK" loop 178 312 262 44; screencapture -x "$OUT/shots/p-1-drawn.png"; wait $v; sleep 1
