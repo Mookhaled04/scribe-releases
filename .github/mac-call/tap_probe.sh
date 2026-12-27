@@ -2,14 +2,14 @@
 # tap_probe.sh <scribe-audio-tap.swift>: two taps on the same speech, idle then with every core busy
 set -u
 P="$RUNNER_TEMP/probe"; mkdir -p "$P"; HERE="$(cd "$(dirname "$0")" && pwd)"
-cp "$1" "$P/a.swift"; cp "$2" "$P/p.swift"
+cp "$1" "$P/a.swift"; cp "$2" "$P/p.swift"; cp "$3" "$P/q.swift"; swiftc -O -target arm64-apple-macos14.2 "$P/q.swift" -o "$P/q.bin" || exit 1
 flags() { :; }
-ALL='a b c d e f n'   # six of the old one, which is when it failed most, and the new one
+ALL='a b c d m n'   # a b: the released one, c d: the last fix, m n: the new one
 swiftc -O -target arm64-apple-macos14.2 "$P/a.swift" -o "$P/a.bin" || exit 1
 swiftc -O -target arm64-apple-macos14.2 "$P/p.swift" -o "$P/p.bin" || exit 1
 for v in $ALL; do
   A="$P/Tap$v.app"; mkdir -p "$A/Contents/MacOS"
-  cp "$P/$([ $v = n ] && echo p || echo a).bin" "$A/Contents/MacOS/tap"
+  cp "$P/$(case $v in a|b) echo a;; c|d) echo p;; *) echo q;; esac).bin" "$A/Contents/MacOS/tap"
   cat > "$A/Contents/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>CFBundleExecutable</key><string>tap</string><key>CFBundleIdentifier</key><string>test.tapprobe.$v</string>
@@ -24,13 +24,16 @@ done
 killall tccd 2>/dev/null; sudo killall tccd 2>/dev/null; sleep 2
 say -v Samantha -o "$P/l1.wav" --file-format=WAVE --data-format=LEI16@48000 'Hi, thanks for joining. Can we review the launch plan for the Mac app today?'
 say -v Samantha -o "$P/l2.wav" --file-format=WAVE --data-format=LEI16@48000 'Please send the test build to Sara by Monday and I will review the notes on Tuesday.'
-sox "$P/l1.wav" "$P/g1.wav" pad 0 0.8; sox "$P/l2.wav" "$P/g2.wav" pad 0 4
-sox "$P/g1.wav" "$P/l2.wav" "$P/one.wav" pad 0 0.8
-sox "$P/one.wav" "$P/three.wav" repeat 2; sox "$P/three.wav" "$P/pad.wav" pad 0 12; sox "$P/pad.wav" "$P/three.wav" "$P/ref.wav"   # 12 s of true silence in the middle
+# a call: she talks, then listens for a while; the player runs all through it, as a call app does
+k=0; files=""
+for gap in 6 3.5 9 5 7 4 8 3; do
+  k=$((k + 1)); sox "$P/l$((k % 2 + 1)).wav" "$P/t$k.wav" pad 0 $gap; files="$files $P/t$k.wav"
+done
+sox $files "$P/ref.wav"; soxi -D "$P/ref.wav"
 for v in $ALL; do
-  rm -f "$P/$v.in"; mkfifo "$P/$v.in"; (sleep 90 > "$P/$v.in") &
+  rm -f "$P/$v.in"; mkfifo "$P/$v.in"; (sleep 110 > "$P/$v.in") &
   open -n -a "$P/Tap$v.app" --stdin "$P/$v.in" --stdout "$P/$v.raw" --stderr "$P/$v.err.txt" --args $(flags $v)
 done
-sleep 4; date; afplay "$P/ref.wav"; date; sleep 1; pkill -f 'Tap[a-n].app'; sleep 1
-"$RUNNER_TEMP/venv/bin/python" "$HERE/tap_probe.py" "$P" | tee "$P/result.txt"; for v in $ALL; do [ $v = d ] || head -2 "$P/$v.err.txt"; done
+sleep 4; date; afplay "$P/ref.wav"; date; ps -axo time,command | grep 'Tap[a-n].app' | grep -v grep | awk '{print "cpu", $1, $2}' | sed 's|/Users.*Tap|Tap|' > "$P/cpu.txt"; sleep 1; pkill -f 'Tap[a-n].app'; sleep 1
+"$RUNNER_TEMP/venv/bin/python" "$HERE/tap_probe.py" "$P" | tee "$P/result.txt"; cat "$P/cpu.txt"; for v in $ALL; do [ $v = d ] || head -2 "$P/$v.err.txt"; done
 log show --last 2m --style compact --predicate 'process == "coreaudiod" AND eventMessage CONTAINS "Overload"' 2>/dev/null | cut -c12-19 | sort | uniq -c | tail -80 > "$P/overload.txt"; echo "overload seconds: $(wc -l < "$P/overload.txt")"

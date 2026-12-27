@@ -14,8 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, xcode-27]
-        n: [1]
+        os: [macos-26]
+        n: [1, 2, 3, 4]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -30,7 +30,7 @@ jobs:
           token: ${{ secrets.SOURCE_READ_TOKEN }}
           persist-credentials: false
           path: src
-          sparse-checkout: native/scribe-mac-helper
+          sparse-checkout: scripts/macos
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: Mookhaled04/meet-scribe
@@ -39,11 +39,30 @@ jobs:
           persist-credentials: false
           path: old
           sparse-checkout: scripts/macos
-      - name: Ask the helper
-        run: bash tools/.github/mac-call/beside_probe.sh src/native/scribe-mac-helper/Sources/main.swift
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Mookhaled04/meet-scribe
+          ref: mac/header-strip
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: last
+          sparse-checkout: scripts/macos
+      - name: Virtual audio
+        run: |
+          brew install -q --cask blackhole-2ch blackhole-16ch > /dev/null
+          brew install -q switchaudio-osx sox > /dev/null
+          sudo killall coreaudiod || true
+          for i in $(seq 1 20); do SwitchAudioSource -a -t input 2>/dev/null | grep -q 'BlackHole 2ch' && break; sleep 1; done
+          SwitchAudioSource -t input -s 'BlackHole 2ch'; SwitchAudioSource -t output -s 'BlackHole 16ch'; SwitchAudioSource -t system -s 'BlackHole 16ch' || true
+          python3 -m venv "$RUNNER_TEMP/venv"; "$RUNNER_TEMP/venv/bin/pip" install -q numpy
+      - name: Record with both taps
+        run: bash tools/.github/mac-call/tap_probe.sh old/scripts/macos/scribe-audio-tap.swift last/scripts/macos/scribe-audio-tap.swift src/scripts/macos/scribe-audio-tap.swift
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: tap-${{ matrix.os }}-${{ matrix.n }}
-          path: ${{ runner.temp }}/probe/*.txt
+          path: |
+            ${{ runner.temp }}/probe/*.txt
+            ${{ runner.temp }}/probe/[mn].raw
+            ${{ runner.temp }}/probe/ref.wav
           if-no-files-found: ignore
