@@ -533,9 +533,9 @@ pen)
   "$DESK" taps 35 alt 1; sleep 1.5
   voice two & v=$!; sleep 0.6; "$DESK" loop 178 254 262 44; sleep 1; "$DESK" loop 178 312 262 44; screencapture -x "$OUT/shots/p-2-drawn.png"; wait $v; sleep 1
   "$DESK" taps 35 alt 1; verdict 'two circles in one go' 2
-  page; say_on_film 8 'Pen: a circle, then Esc throws it away'
+  page; say_on_film 8 'Pen: a circle, then Esc finishes it'
   "$DESK" taps 35 alt 1; sleep 1.5
-  voice one & v=$!; sleep 1; "$DESK" loop 178 312 262 44; sleep 0.5; "$DESK" key 53; wait $v; verdict 'a circle, then Esc' 0
+  voice one & v=$!; sleep 1; "$DESK" loop 178 312 262 44; sleep 0.5; "$DESK" key 53; wait $v; verdict 'a circle, then Esc' 1
   pkill -x TextEdit
   cat "$T" | tee -a "$GITHUB_STEP_SUMMARY"
   [ "$bad" = 0 ] || { log 'PEN FAILED'; exit 1; }
