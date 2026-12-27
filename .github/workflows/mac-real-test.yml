@@ -271,6 +271,7 @@ jobs:
           bash tools/.github/mac-call/alive.sh 'launch (meeting apps installed)'
 
       - name: '1 Onboarding: sign in, the first run'
+        timeout-minutes: 20
         id: onboarding
         run: bash tools/.github/mac-call/ui_test.sh onboarding && bash tools/.github/mac-call/alive.sh onboarding
 
@@ -290,6 +291,7 @@ jobs:
           retention-days: 3
 
       - name: '2 A call in the side panel'
+        timeout-minutes: 20
         id: call1
         if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', inputs.skip), ',2,')
         run: bash tools/.github/mac-call/ui_test.sh call && bash tools/.github/mac-call/alive.sh 'the first call' && "$RUNNER_TEMP/check.sh" call1
@@ -310,6 +312,7 @@ jobs:
           retention-days: 3
 
       - name: '3 Every Settings page'
+        timeout-minutes: 20
         id: settings
         if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', inputs.skip), ',3,')
         run: bash tools/.github/mac-call/ui_test.sh settings && bash tools/.github/mac-call/alive.sh settings
@@ -330,6 +333,7 @@ jobs:
           retention-days: 3
 
       - name: '4 Switch the speech model (download from the menu)'
+        timeout-minutes: 20
         id: model
         if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', inputs.skip), ',4,')
         run: bash tools/.github/mac-call/ui_test.sh model && bash tools/.github/mac-call/alive.sh 'the model switch'
@@ -350,6 +354,7 @@ jobs:
           retention-days: 3
 
       - name: '5 A call with the other model'
+        timeout-minutes: 20
         id: call2
         if: always() && steps.model.outcome == 'success'
         run: bash tools/.github/mac-call/ui_test.sh call && bash tools/.github/mac-call/alive.sh 'the second call' && "$RUNNER_TEMP/check.sh" call2
@@ -370,6 +375,7 @@ jobs:
           retention-days: 3
 
       - name: '6 Quit and open again'
+        timeout-minutes: 20
         id: relaunch
         if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', inputs.skip), ',6,')
         run: bash tools/.github/mac-call/ui_test.sh relaunch && sleep 20 && bash tools/.github/mac-call/alive.sh relaunch
@@ -390,6 +396,7 @@ jobs:
           retention-days: 3
 
       - name: '7 Hide from screen share'
+        timeout-minutes: 20
         id: share
         if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', inputs.skip), ',7,')
         continue-on-error: true
@@ -411,6 +418,7 @@ jobs:
           retention-days: 3
 
       - name: '8 First real recording: the permission prompts'
+        timeout-minutes: 20
         id: permissions
         if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', inputs.skip), ',8,')
         run: bash tools/.github/mac-call/ui_test.sh permissions && sleep 5 && bash tools/.github/mac-call/alive.sh 'the first real recording'
@@ -431,6 +439,7 @@ jobs:
           retention-days: 3
 
       - name: '9 A call through the virtual microphone and speakers'
+        timeout-minutes: 20
         id: realcall
         if: always() && steps.permissions.outcome == 'success'
         run: |
@@ -461,6 +470,7 @@ jobs:
           retention-days: 3
 
       - name: '10 Meeting detection: a Zoom call starts'
+        timeout-minutes: 20
         id: detect
         if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', inputs.skip), ',10,')
         run: bash tools/.github/mac-call/ui_test.sh detect && bash tools/.github/mac-call/alive.sh 'meeting detection'
@@ -481,6 +491,7 @@ jobs:
           retention-days: 3
 
       - name: '11 Hold the key and talk, then put the call beside Scribe'
+        timeout-minutes: 20
         id: dictate
         if: always() && steps.onboarding.outcome == 'success'
         run: |

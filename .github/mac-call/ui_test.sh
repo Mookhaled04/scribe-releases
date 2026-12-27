@@ -16,6 +16,12 @@ set -u
 phase="$1"
 mkdir -p "$OUT/shots" "$OUT/tree"
 log() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$OUT/ui-$phase.log"; }
+# a runner's screen capture can stop answering: one screenshot then waited 107 minutes, until the job was cancelled.
+# Twenty seconds, then go on without that picture and start macOS's capture service again
+screencapture() {
+  perl -e 'alarm 20; exec @ARGV' /usr/sbin/screencapture "$@" 2>/dev/null && return 0
+  log "no screenshot (${*: -1}): macOS did not answer"; killall replayd 2>/dev/null; return 0
+}
 shot() {
   screencapture -x "$OUT/shots/$1.png"
   "$DESK" tree "$OUT/tree/$1.txt"
@@ -360,7 +366,7 @@ share)
   S="$OUT/share"; mkdir -p "$S"
   "$DESK" has 'Scribe, collapsed' 4 > /dev/null 2>&1 || overlay   # the folded island counts: it is what a call shows
   sleep 2; shot 60-share-overlay
-  cap() { "$SHOT" "$S/$1-sck.png" > "$S/$1-sck.txt" 2>&1; screencapture -x "$S/$1-sc.png"; "$DESK" sharing Scribe > "$S/$1-windows.txt"; log "captured $1: $(cat "$S/$1-sck.txt")"; }
+  cap() { perl -e 'alarm 30; exec @ARGV' "$SHOT" "$S/$1-sck.png" > "$S/$1-sck.txt" 2>&1; screencapture -x "$S/$1-sc.png"; "$DESK" sharing Scribe > "$S/$1-windows.txt"; log "captured $1: $(cat "$S/$1-sck.txt")"; }
   cap off
   "$DESK" key 1 cmd,shift; sleep 3; shot 61-share-hide-on
   cap on

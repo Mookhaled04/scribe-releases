@@ -24,7 +24,7 @@ if [ -s "$probe" ]; then
     screencapture -v -V 45 -x "$D/part-$(printf '%03d' $n).mov" >> "$D/record.log" 2>&1 &
     p=$!
     for _ in $(seq 1 57); do kill -0 $p 2>/dev/null || break; sleep 1; done
-    kill -9 $p 2>/dev/null && echo "piece $n: hung, stopped" >> "$D/record.log"
+    kill -9 $p 2>/dev/null && { echo "piece $n: hung, stopped" >> "$D/record.log"; killall replayd 2>/dev/null; }
     wait $p 2>/dev/null
     echo "piece $n: exit $?, $(stat -f %z "$D/part-$(printf '%03d' $n).mov" 2>/dev/null || echo missing) bytes" >> "$D/record.log"
     n=$((n + 1))
