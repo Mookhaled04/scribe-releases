@@ -71,6 +71,8 @@ say_on_film() { [ -x "${CAPTION:-}" ] && { "$CAPTION" "$1" "$2" > /dev/null 2>&1
 # TextEdit with one blank page in the middle, its words big enough to read in the film
 textedit_page() { # textedit_page <file>
   defaults write com.apple.TextEdit NSFixedPitchFont Helvetica; defaults write com.apple.TextEdit NSFixedPitchFontSize -int 24
+  # never a script command to TextEdit itself: macOS then asks whether the runner may control it, and nobody answers
+  defaults write com.apple.TextEdit ApplePersistenceIgnoreState -bool true; defaults write com.apple.TextEdit NSQuitAlwaysKeepsWindows -bool false
   open -a TextEdit "$1"; sleep 4
   osascript -e 'tell application "System Events" to tell process "TextEdit"' -e 'set position of window 1 to {182, 230}' -e 'set size of window 1 to {660, 300}' -e 'end tell' > /dev/null 2>&1
 }
@@ -281,7 +283,7 @@ onboarding)
   waitfor 'That is all of it*' 30 last || exit 1; sleep 1; shot 24-last
   press 'Open Scribe' 10 open-scribe || exit 1
   sleep 6; shot 25-home
-  osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null
+  pkill -x TextEdit
   log 'ONBOARDING PASSED'
   ;;
 call)
@@ -501,10 +503,10 @@ pen)
   say -o "$OUT/two.wav" --file-format=WAVE --data-format=LEI16@48000 'The first plan is good, so keep it as it is. The third price is too high for Mona. Please change it before Friday.'
   T="$OUT/pen.txt"; : > "$T"; bad=0; n=0; TAKES="$HOME/Library/Application Support/Meet Scribe/annotations"
   typed() { DESK_ONLY=com.apple.TextEdit "$DESK" systree | awk -F'\t' '$1 == "AXTextArea" {print $2}'; }
-  whole() { osascript -e 'tell application "TextEdit" to get text of document 1' 2>/dev/null; }
+  whole() { typed; }
   folders() { ls "$TAKES" 2>/dev/null | grep -c scribe-annotate-; }
   page() { # three prices to draw on, the cursor on the empty line under them
-    osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null; pkill -x TextEdit; sleep 1
+    pkill -x TextEdit; pkill -x TextEdit; sleep 1
     n=$((n + 1)); printf '{\\rtf1\\ansi{\\fonttbl\\f0 Helvetica;}\\f0\\fs48 Plan A: 10 dollars\\par Plan B: 20 dollars\\par Plan C: 40 dollars\\par \\par }' > "$OUT/prices-$n.rtf"
     textedit_page "$OUT/prices-$n.rtf"; "$DESK" key 125 cmd; sleep 1
     was="$(folders)"
@@ -534,7 +536,7 @@ pen)
   page; say_on_film 8 'Pen: a circle, then Esc throws it away'
   "$DESK" taps 35 alt 1; sleep 1.5
   voice one & v=$!; sleep 1; "$DESK" loop 178 312 262 44; sleep 0.5; "$DESK" key 53; wait $v; verdict 'a circle, then Esc' 0
-  osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null
+  pkill -x TextEdit
   cat "$T" | tee -a "$GITHUB_STEP_SUMMARY"
   [ "$bad" = 0 ] || { log 'PEN FAILED'; exit 1; }
   log 'PEN PASSED'
@@ -554,11 +556,11 @@ print((json.load(open(sys.argv[1], encoding='utf8')).get('dictation') or {}).get
 PYEOF
   }
   page() { # a blank page in front, ready to type in
-    osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null; pkill -x TextEdit; sleep 1
+    pkill -x TextEdit; pkill -x TextEdit; sleep 1
     n=$((n + 1)); printf '' > "$OUT/page-$n.txt"; textedit_page "$OUT/page-$n.txt"
   }
   choose() { # choose <mode id> <name> <the start of what Settings says about it>
-    osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null
+    pkill -x TextEdit
     settings || return 1
     press 'AXButton:Dictation' 20 "$1-page" || return 1
     sleep 1; press 'How the key works*' 15 "$1-list" || return 1
@@ -602,7 +604,7 @@ PYEOF
   if choose hold_only 'Hold' 'Hold to talk. It types'; then hold Hold all; quiet Hold 2 none; fi
   if choose tap 'Tap' 'One tap to talk'; then quiet Tap 1 all; stop Tap 1; fi
   if choose double 'Double-tap' 'Two taps to talk'; then quiet Double-tap 2 all; hold Double-tap none; quiet Double-tap 1 none; fi
-  osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null
+  pkill -x TextEdit
   log "$(wc -l < "$T" | tr -d ' ') of 11 presses tried"; cat "$T" | tee -a "$GITHUB_STEP_SUMMARY"
   [ "$bad" = 0 ] && [ "$(wc -l < "$T" | tr -d ' ')" = 11 ] || { log 'MODES FAILED'; exit 1; }
   log 'MODES PASSED'
@@ -614,7 +616,7 @@ dictate)
   say -o "$OUT/dictate.wav" --file-format=WAVE --data-format=LEI16@48000 "$WORDS"
   pad() { "$DESK" syspress 'Deny|Not Now' 3 > /dev/null 2>&1; }
   textedit() { # a blank document in front, ready to type in
-    osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null; pkill -x TextEdit; sleep 1
+    pkill -x TextEdit; pkill -x TextEdit; sleep 1
     printf '' > "$OUT/typed-$1.txt"; textedit_page "$OUT/typed-$1.txt"
   }
   typed() { DESK_ONLY=com.apple.TextEdit "$DESK" systree | awk -F'\t' '$1 == "AXTextArea" {print $2}'; }
@@ -681,7 +683,7 @@ dictate)
   log "after Escape cancel: typed \"$cancel_words\", clipboard \"$cancel_clip\""
   [ -z "$cancel_words" ] || { log "FAILED: Escape did not cancel dictation (typed \"$cancel_words\")"; shot fail-dictate-escape; exit 1; }
   [ "$cancel_clip" = 'cancel-before' ] || { log "FAILED: Escape cancel overwrote clipboard (\"$cancel_clip\")"; shot fail-dictate-escape; exit 1; }
-  osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null; pkill -x TextEdit
+  pkill -x TextEdit; pkill -x TextEdit
   log 'DICTATION PASSED'
   # the call's window beside Scribe: the stand-in Zoom, during a call (normal, minimized restore, full-screen refusal)
   start_call 93-beside || exit 1
