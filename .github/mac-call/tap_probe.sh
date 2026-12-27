@@ -9,7 +9,7 @@ swiftc -O -target arm64-apple-macos14.2 "$P/a.swift" -o "$P/a.bin" || exit 1
 swiftc -O -target arm64-apple-macos14.2 "$P/p.swift" -o "$P/p.bin" || exit 1
 for v in $ALL; do
   A="$P/Tap$v.app"; mkdir -p "$A/Contents/MacOS"
-  cp "$P/$(case $v in a|b) echo a;; c|d) echo p;; *) echo q;; esac).bin" "$A/Contents/MacOS/tap"
+  case $v in a|b) from=a;; c|d) from=p;; *) from=q;; esac; cp "$P/$from.bin" "$A/Contents/MacOS/tap"
   cat > "$A/Contents/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>CFBundleExecutable</key><string>tap</string><key>CFBundleIdentifier</key><string>test.tapprobe.$v</string>
