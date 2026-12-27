@@ -1,6 +1,6 @@
 #!/bin/bash
 # Smooth screen video for the Mac UI tests: macOS's own recorder (screencapture -v, as Cmd+Shift+5,
-# hardware encoder) in 2-minute pieces, each closed by its own duration, until $1/stop exists.
+# hardware encoder) in 45-second pieces, each closed by its own duration, until $1/stop exists.
 # If the runner cannot record that way, ffmpeg's AVFoundation capture at 30 fps; the last resort is
 # a screenshot every half second (choppy). Usage: record.sh <dir>
 set -u
@@ -9,11 +9,23 @@ probe="$D/probe.mov"
 screencapture -v -V 2 -x "$probe" > "$D/probe.log" 2>&1
 if [ -s "$probe" ]; then
   echo screencapture > "$D/method"; rm -f "$probe"
-  # 2-minute pieces, each ended by its own duration: a recording stopped by a signal from a script
+  # short pieces, each ended by its own duration: a recording stopped by a signal from a script
   # was never written (every piece of the first filmed run was lost)
   n=0
   while [ ! -f "$D/stop" ]; do
-    screencapture -v -V 120 -x "$D/part-$(printf '%03d' $n).mov" >> "$D/record.log" 2>&1
+    # film_hold.sh: permissions are about to change, which hangs the recorder. Nothing is filmed until it says so
+    if [ -f "$D/hold" ]; then
+      touch "$D/held"
+      for _ in $(seq 1 60); do [ -f "$D/hold" ] && [ ! -f "$D/stop" ] || break; sleep 1; done
+      rm -f "$D/hold" "$D/held"
+      continue
+    fi
+    # it can still hang, and that piece is lost: one that is 12 s late is stopped and the next one starts
+    screencapture -v -V 45 -x "$D/part-$(printf '%03d' $n).mov" >> "$D/record.log" 2>&1 &
+    p=$!
+    for _ in $(seq 1 57); do kill -0 $p 2>/dev/null || break; sleep 1; done
+    kill -9 $p 2>/dev/null && { echo "piece $n: hung, stopped" >> "$D/record.log"; killall replayd 2>/dev/null; }
+    wait $p 2>/dev/null
     echo "piece $n: exit $?, $(stat -f %z "$D/part-$(printf '%03d' $n).mov" 2>/dev/null || echo missing) bytes" >> "$D/record.log"
     n=$((n + 1))
   done

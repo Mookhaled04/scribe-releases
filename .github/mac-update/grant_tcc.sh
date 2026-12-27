@@ -5,7 +5,9 @@
 # still apply to B. grant_tcc.sh "<A's designated requirement>"
 set -u
 DR="$1"
+ONLY="${2:-}"   # "accessibility": that one alone (typing into other apps, moving the call's window)
 REQ="$RUNNER_TEMP/a.csreq"
+FILM="$(cd "$(dirname "$0")" && pwd)/../mac-call/film_hold.sh"   # does nothing when no film is being made
 printf '%s' "$DR" | csreq -r- -b "$REQ" || { echo 'could not compile the requirement'; exit 1; }
 HEX="$(xxd -p "$REQ" | tr -d '\n')"
 echo "SIP: $(csrutil status 2>&1)"
@@ -23,11 +25,22 @@ grant() {
 ' ' ')"
   fi
 }
+if [ "$ONLY" = accessibility ]; then
+  grant "/Library/Application Support/com.apple.TCC/TCC.db" kTCCServiceAccessibility
+  bash "$FILM" on
+  sudo killall tccd 2> /dev/null; killall tccd 2> /dev/null; sleep 2
+  bash "$FILM" off
+  # System Settings tells the running apps when its switch is turned; a row written by hand tells no one
+  osascript -l JavaScript -e 'ObjC.import("Foundation"); $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately("com.apple.accessibility.api", $(), $(), true)' > /dev/null
+  exit 0
+fi
 grant "$HOME/Library/Application Support/com.apple.TCC/TCC.db" kTCCServiceMicrophone
 grant "/Library/Application Support/com.apple.TCC/TCC.db" kTCCServiceScreenCapture
 # System Settings > Privacy & Security > System Audio Recording: the other side of a call (Core Audio tap)
 grant "$HOME/Library/Application Support/com.apple.TCC/TCC.db" kTCCServiceAudioCapture
 # the permission daemons read the database again when they start
+bash "$FILM" on
 killall tccd 2> /dev/null; sudo killall tccd 2> /dev/null
 sleep 2
+bash "$FILM" off
 exit 0

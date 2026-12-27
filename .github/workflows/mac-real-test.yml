@@ -7,9 +7,10 @@
 # ran on runners with none. After each test, alive.sh fails the run if Scribe is not running or
 # macOS wrote a crash report for it.
 #
-#   1 onboarding  sign in (local test cloud), First Light, the practice call, the speech files
-#                 downloaded with the app's own button
-#   2 call        Start meeting in the overlay with a recorded two-person call; transcript vs script
+#   1 onboarding  sign in (local test cloud), the first run with a real voice: speech files, what a
+#                 Mac asks, the first call, writing in TextEdit by talking
+#   2 call        New meeting, Record on the island, a recorded two-person call in the side panel;
+#                 transcript vs script
 #   3 settings    every Settings page, Recording > Detect meeting calls included
 #   4 model       Settings > Transcript > Speech model: switch to the other model (Nano or Standard),
 #                 downloaded from the menu, the top bar pill says ready
@@ -19,11 +20,13 @@
 #                 Meet use) with Hide off, on, and gone; reported, does not block (see the summary)
 #   8 permissions a real recording with no permissions given: the prompts a new user sees
 #   9 real audio   permissions given as in System Settings, then the test call through a virtual
-#                 microphone (BlackHole 2ch) and the speakers (BlackHole 16ch); transcript vs script
+#                 microphone (BlackHole 2ch) and the speakers (BlackHole 16ch); each side vs its script
 #  10 detect      meeting detection switched on in Settings, a stand-in Zoom call starts, Scribe offers
 #                 to record
+#  11 dictation   the key held and a line spoken into TextEdit, without the permission to type and then
+#                 with it (captioned in the film), Esc; then the call's window put beside Scribe
 #
-# Both speech models end up downloaded through the app: First Light fetches the recommended one,
+# Both speech models end up downloaded through the app: the first run fetches the recommended one,
 # test 4 the other, and test 4 ends by checking the menu shows both on the computer. The screen is
 # recorded as a real video (record.sh: macOS's own recorder), kept as real-app.mp4.
 #
@@ -52,9 +55,18 @@ on:
         required: false
         default: ''
       skip:
-        description: 'Steps to leave out, by number (3, 6, 7: they need nothing later steps use), e.g. 3,6,7'
+        description: 'Steps to leave out, by number, e.g. 3,6,7. Without 4 there is no 5, without 8 no 9; 2,3,4,5,6,7,8,9,10 is the first run and dictation alone'
         required: false
         default: ''
+      shards:
+        description: 'Split the 11 steps into 3 parallel jobs (core, audio, dictate) when skip is empty'
+        type: boolean
+        default: true
+      video:
+        description: 'Screen video: none (fastest, screenshots kept), on-failure (encode only if a step fails), always'
+        type: choice
+        options: ['none', 'on-failure', 'always']
+        default: 'none'
   workflow_call:
     inputs:
       ref:
@@ -76,6 +88,14 @@ on:
         type: string
         required: false
         default: ''
+      shards:
+        type: boolean
+        required: false
+        default: true
+      video:
+        type: string
+        required: false
+        default: 'none'
     secrets:
       SOURCE_READ_TOKEN:
         required: true
@@ -86,14 +106,18 @@ permissions:
 
 jobs:
   real:
+    name: real (${{ matrix.os }}, ${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.only != '' && format('["{0}"]', inputs.only) || '["macos-15","macos-26","xcode-27"]') }}
+        shard: ${{ fromJSON(inputs.shards && inputs.skip == '' && '["core","audio","dictate"]' || '["all"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 110
     env:
       SHIM_PORT: '47811'
+      SKIP: ${{ matrix.shard == 'core' && '8,9,10,11' || (matrix.shard == 'audio' && '2,3,4,5,6,7,11' || (matrix.shard == 'dictate' && '2,3,4,5,6,7,8,9,10' || inputs.skip)) }}
+      VIDEO_MODE: ${{ inputs.video || 'none' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -172,7 +196,7 @@ jobs:
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
             <key>CFBundleExecutable</key><string>zoom.us</string>
-            <key>CFBundleIdentifier</key><string>us.zoom.xos.citest</string>
+            <key>CFBundleIdentifier</key><string>us.zoom.xos</string>
             <key>CFBundleName</key><string>zoom.us</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>NSMicrophoneUsageDescription</key><string>Test call</string>
@@ -200,6 +224,7 @@ jobs:
             echo "DESK=$RUNNER_TEMP/tools/desk"
             echo "CLOUD_URL=http://127.0.0.1:$SHIM_PORT"
             echo "SHOT=$RUNNER_TEMP/tools/shot"
+            echo "CAPTION=$RUNNER_TEMP/tools/caption"
             echo "PY=$RUNNER_TEMP/venv/bin/python"
             echo "TOOLS=$GITHUB_WORKSPACE/tools/.github/mac-call"
           } >> "$GITHUB_ENV"
@@ -207,10 +232,22 @@ jobs:
           sleep 1; touch "$RUNNER_TEMP/installed.marker"
           defaults read "$APP/Contents/Info" CFBundleShortVersionString | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Cache desktop helpers and npm/pip caches
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.npm
+            ~/Library/Caches/pip
+          key: mac-real-deps-${{ matrix.os }}-${{ hashFiles('src/cloud/package-lock.json') }}
+          restore-keys: |
+            mac-real-deps-${{ matrix.os }}-
+
       - name: Desktop helper (find buttons by label, click, keys)
         run: |
-          swiftc -O tools/.github/mac-call/desk.swift -o "$DESK"
-          swiftc -O tools/.github/mac-call/shot.swift -o "$SHOT"
+          swiftc -O tools/.github/mac-call/desk.swift -o "$DESK" & p1=$!
+          swiftc -O tools/.github/mac-call/shot.swift -o "$SHOT" & p2=$!
+          swiftc -O tools/.github/mac-call/caption.swift -o "$CAPTION" & p3=$!
+          wait $p1 $p2 $p3
           "$DESK" trusted
 
       - name: Local test cloud and test sign-in
@@ -242,7 +279,9 @@ jobs:
           #!/bin/bash
           # check.sh <name> [max WER]: the newest call's transcript against the script (default 0.25)
           # the newest call's final transcript, or its own transcript while the final one waits for Scribe Cloud
-          M="$(ls -td "$DATA"/meetings/*/ 2>/dev/null | head -1)"; M="${M%/}"; T=""
+          # calls live in calls/ since storage v4, in meetings/ before it
+          M=""; T=""
+          while IFS= read -r d; do [ -f "$d/manifest.json" ] && { M="${d%/}"; break; }; done < <(ls -td "$DATA"/calls/*/ "$DATA"/meetings/*/ 2>/dev/null)
           if [ -s "$M/outputs/transcript.md" ]; then T="$M/outputs/transcript.md"
           elif [ -s "$M/transcripts/live.txt" ] && grep -q '"cloud_failed"\|"cloud_pending"' "$M/manifest.json" 2>/dev/null; then T="$M/transcripts/live.txt"; fi
           [ -n "$T" ] || { echo "::error::$1: no transcript"; exit 1; }
@@ -253,6 +292,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/check.sh"
 
       - name: Record the screen (smooth video)
+        if: env.VIDEO_MODE != 'none'
         run: |
           nohup bash tools/.github/mac-call/record.sh "$RUNNER_TEMP/video" > /dev/null 2>&1 &
           sleep 6; echo "recording with: $(cat "$RUNNER_TEMP/video/method" 2>/dev/null)" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -263,7 +303,8 @@ jobs:
           sleep 20
           bash tools/.github/mac-call/alive.sh 'launch (meeting apps installed)'
 
-      - name: '1 Onboarding: sign in, First Light, speech files'
+      - name: '1 Onboarding: sign in, the first run'
+        timeout-minutes: 20
         id: onboarding
         run: bash tools/.github/mac-call/ui_test.sh onboarding && bash tools/.github/mac-call/alive.sh onboarding
 
@@ -272,158 +313,166 @@ jobs:
         run: bash tools/.github/mac-call/live.sh 'step 1' '${{ steps.onboarding.outcome }}'
 
       - name: 'Share live results (step 1)'
-        if: always()
+        if: always() && steps.onboarding.outcome != 'skipped'
         continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: live-${{ matrix.os }}-${{ github.run_id }}
+          name: live-${{ matrix.os }}-${{ matrix.shard }}-${{ github.run_id }}
           path: ${{ runner.temp }}/live
           overwrite: true
           if-no-files-found: ignore
           retention-days: 3
 
-      - name: '2 A call from the overlay'
+      - name: '2 A call in the side panel'
+        timeout-minutes: 20
         id: call1
-        if: always() && steps.onboarding.outcome == 'success'
+        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', env.SKIP), ',2,')
         run: bash tools/.github/mac-call/ui_test.sh call && bash tools/.github/mac-call/alive.sh 'the first call' && "$RUNNER_TEMP/check.sh" call1
 
       - name: 'Live results after step 2'
-        if: always()
+        if: always() && steps.call1.outcome != 'skipped'
         run: bash tools/.github/mac-call/live.sh 'step 2' '${{ steps.call1.outcome }}'
 
       - name: 'Share live results (step 2)'
-        if: always()
+        if: always() && steps.call1.outcome != 'skipped'
         continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: live-${{ matrix.os }}-${{ github.run_id }}
+          name: live-${{ matrix.os }}-${{ matrix.shard }}-${{ github.run_id }}
           path: ${{ runner.temp }}/live
           overwrite: true
           if-no-files-found: ignore
           retention-days: 3
 
       - name: '3 Every Settings page'
+        timeout-minutes: 20
         id: settings
-        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', inputs.skip), ',3,')
+        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', env.SKIP), ',3,')
         run: bash tools/.github/mac-call/ui_test.sh settings && bash tools/.github/mac-call/alive.sh settings
 
       - name: 'Live results after step 3'
-        if: always()
+        if: always() && steps.settings.outcome != 'skipped'
         run: bash tools/.github/mac-call/live.sh 'step 3' '${{ steps.settings.outcome }}'
 
       - name: 'Share live results (step 3)'
-        if: always()
+        if: always() && steps.settings.outcome != 'skipped'
         continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: live-${{ matrix.os }}-${{ github.run_id }}
+          name: live-${{ matrix.os }}-${{ matrix.shard }}-${{ github.run_id }}
           path: ${{ runner.temp }}/live
           overwrite: true
           if-no-files-found: ignore
           retention-days: 3
 
       - name: '4 Switch the speech model (download from the menu)'
+        timeout-minutes: 20
         id: model
-        if: always() && steps.onboarding.outcome == 'success'
+        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', env.SKIP), ',4,')
         run: bash tools/.github/mac-call/ui_test.sh model && bash tools/.github/mac-call/alive.sh 'the model switch'
 
       - name: 'Live results after step 4'
-        if: always()
+        if: always() && steps.model.outcome != 'skipped'
         run: bash tools/.github/mac-call/live.sh 'step 4' '${{ steps.model.outcome }}'
 
       - name: 'Share live results (step 4)'
-        if: always()
+        if: always() && steps.model.outcome != 'skipped'
         continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: live-${{ matrix.os }}-${{ github.run_id }}
+          name: live-${{ matrix.os }}-${{ matrix.shard }}-${{ github.run_id }}
           path: ${{ runner.temp }}/live
           overwrite: true
           if-no-files-found: ignore
           retention-days: 3
 
       - name: '5 A call with the other model'
+        timeout-minutes: 20
         id: call2
         if: always() && steps.model.outcome == 'success'
         run: bash tools/.github/mac-call/ui_test.sh call && bash tools/.github/mac-call/alive.sh 'the second call' && "$RUNNER_TEMP/check.sh" call2
 
       - name: 'Live results after step 5'
-        if: always()
+        if: always() && steps.call2.outcome != 'skipped'
         run: bash tools/.github/mac-call/live.sh 'step 5' '${{ steps.call2.outcome }}'
 
       - name: 'Share live results (step 5)'
-        if: always()
+        if: always() && steps.call2.outcome != 'skipped'
         continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: live-${{ matrix.os }}-${{ github.run_id }}
+          name: live-${{ matrix.os }}-${{ matrix.shard }}-${{ github.run_id }}
           path: ${{ runner.temp }}/live
           overwrite: true
           if-no-files-found: ignore
           retention-days: 3
 
       - name: '6 Quit and open again'
+        timeout-minutes: 20
         id: relaunch
-        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', inputs.skip), ',6,')
+        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', env.SKIP), ',6,')
         run: bash tools/.github/mac-call/ui_test.sh relaunch && sleep 20 && bash tools/.github/mac-call/alive.sh relaunch
 
       - name: 'Live results after step 6'
-        if: always()
+        if: always() && steps.relaunch.outcome != 'skipped'
         run: bash tools/.github/mac-call/live.sh 'step 6' '${{ steps.relaunch.outcome }}'
 
       - name: 'Share live results (step 6)'
-        if: always()
+        if: always() && steps.relaunch.outcome != 'skipped'
         continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: live-${{ matrix.os }}-${{ github.run_id }}
+          name: live-${{ matrix.os }}-${{ matrix.shard }}-${{ github.run_id }}
           path: ${{ runner.temp }}/live
           overwrite: true
           if-no-files-found: ignore
           retention-days: 3
 
       - name: '7 Hide from screen share'
+        timeout-minutes: 20
         id: share
-        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', inputs.skip), ',7,')
+        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', env.SKIP), ',7,')
         continue-on-error: true
         run: bash tools/.github/mac-call/ui_test.sh share; code=$?; bash tools/.github/mac-call/alive.sh 'the share check' && exit $code
 
       - name: 'Live results after step 7'
-        if: always()
+        if: always() && steps.share.outcome != 'skipped'
         run: bash tools/.github/mac-call/live.sh 'step 7' '${{ steps.share.outcome }}'
 
       - name: 'Share live results (step 7)'
-        if: always()
+        if: always() && steps.share.outcome != 'skipped'
         continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: live-${{ matrix.os }}-${{ github.run_id }}
+          name: live-${{ matrix.os }}-${{ matrix.shard }}-${{ github.run_id }}
           path: ${{ runner.temp }}/live
           overwrite: true
           if-no-files-found: ignore
           retention-days: 3
 
       - name: '8 First real recording: the permission prompts'
+        timeout-minutes: 20
         id: permissions
-        if: always() && steps.onboarding.outcome == 'success'
+        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', env.SKIP), ',8,')
         run: bash tools/.github/mac-call/ui_test.sh permissions && sleep 5 && bash tools/.github/mac-call/alive.sh 'the first real recording'
 
       - name: 'Live results after step 8'
-        if: always()
+        if: always() && steps.permissions.outcome != 'skipped'
         run: bash tools/.github/mac-call/live.sh 'step 8' '${{ steps.permissions.outcome }}'
 
       - name: 'Share live results (step 8)'
-        if: always()
+        if: always() && steps.permissions.outcome != 'skipped'
         continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: live-${{ matrix.os }}-${{ github.run_id }}
+          name: live-${{ matrix.os }}-${{ matrix.shard }}-${{ github.run_id }}
           path: ${{ runner.temp }}/live
           overwrite: true
           if-no-files-found: ignore
           retention-days: 3
 
       - name: '9 A call through the virtual microphone and speakers'
+        timeout-minutes: 20
         id: realcall
         if: always() && steps.permissions.outcome == 'success'
         run: |
@@ -434,38 +483,64 @@ jobs:
           NO_REPLAY=1 bash tools/.github/mac-call/ui_test.sh relaunch
           bash tools/.github/mac-call/ui_test.sh realcall
           bash tools/.github/mac-call/alive.sh 'the real-audio call'
-          "$RUNNER_TEMP/check.sh" realcall 0.35
+          # each side on its own: an app plays "your" voice here, so the call's track holds it too
+          "$PY" tools/.github/mac-call/check_transcript.py sides "$CALL_DIR" "$OUT/transcript-realcall.md" 0.25 | tee "$OUT/wer-realcall.txt"
+          exit "${PIPESTATUS[0]}"
 
       - name: 'Live results after step 9'
-        if: always()
+        if: always() && steps.realcall.outcome != 'skipped'
         run: bash tools/.github/mac-call/live.sh 'step 9' '${{ steps.realcall.outcome }}'
 
       - name: 'Share live results (step 9)'
-        if: always()
+        if: always() && steps.realcall.outcome != 'skipped'
         continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: live-${{ matrix.os }}-${{ github.run_id }}
+          name: live-${{ matrix.os }}-${{ matrix.shard }}-${{ github.run_id }}
           path: ${{ runner.temp }}/live
           overwrite: true
           if-no-files-found: ignore
           retention-days: 3
 
       - name: '10 Meeting detection: a Zoom call starts'
+        timeout-minutes: 20
         id: detect
-        if: always() && steps.onboarding.outcome == 'success'
+        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', env.SKIP), ',10,')
         run: bash tools/.github/mac-call/ui_test.sh detect && bash tools/.github/mac-call/alive.sh 'meeting detection'
 
       - name: 'Live results after step 10'
-        if: always()
+        if: always() && steps.detect.outcome != 'skipped'
         run: bash tools/.github/mac-call/live.sh 'step 10' '${{ steps.detect.outcome }}'
 
       - name: 'Share live results (step 10)'
-        if: always()
+        if: always() && steps.detect.outcome != 'skipped'
         continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: live-${{ matrix.os }}-${{ github.run_id }}
+          name: live-${{ matrix.os }}-${{ matrix.shard }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/live
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 3
+
+      - name: '11 Hold the key and talk, then put the call beside Scribe'
+        timeout-minutes: 20
+        id: dictate
+        if: always() && steps.onboarding.outcome == 'success' && !contains(format(',{0},', env.SKIP), ',11,')
+        run: |
+          if [ ! -x "$APP/Contents/Resources/engine/bin/scribe-mac-helper" ]; then echo 'this build has no Mac helper: skipped'; exit 0; fi
+          bash tools/.github/mac-call/ui_test.sh dictate && bash tools/.github/mac-call/alive.sh 'dictation'
+
+      - name: 'Live results after step 11'
+        if: always() && steps.dictate.outcome != 'skipped'
+        run: bash tools/.github/mac-call/live.sh 'step 11' '${{ steps.dictate.outcome }}'
+
+      - name: 'Share live results (step 11)'
+        if: always() && steps.dictate.outcome != 'skipped'
+        continue-on-error: true  # progress only: an upload racing the last one must not fail the Mac
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: live-${{ matrix.os }}-${{ matrix.shard }}-${{ github.run_id }}
           path: ${{ runner.temp }}/live
           overwrite: true
           if-no-files-found: ignore
@@ -482,7 +557,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "### ${{ matrix.os }}"
+            echo "### ${{ matrix.os }} (${{ matrix.shard }})"
             echo "| test | result |"; echo "|---|---|"
             echo "| onboarding | ${{ steps.onboarding.outcome }} |"
             echo "| call | ${{ steps.call1.outcome }} |"
@@ -494,16 +569,24 @@ jobs:
             echo "| first real recording (prompts) | ${{ steps.permissions.outcome }} |"
             echo "| call through virtual mic and speakers | ${{ steps.realcall.outcome }} |"
             echo "| meeting detection | ${{ steps.detect.outcome }} |"
+            echo "| hold to talk, call beside | ${{ steps.dictate.outcome }} |"
             echo ""; echo "**Hide from screen share:**"; echo '```'; cat "$OUT/share-result.txt" 2>/dev/null || echo 'not run'; echo '```'
             echo "**Permission prompts:**"; echo '```'; cat "$OUT/permissions.txt" 2>/dev/null || echo 'none recorded'; echo '```'
-            for f in "$OUT"/wer-*.txt; do [ -f "$f" ] && echo "" && echo "$(basename "$f"): $(tail -1 "$f")"; done
+            for f in "$OUT"/wer-*.txt; do [ -f "$f" ] && echo "" && echo "$(basename "$f"): $(paste -sd ';' "$f")"; done
             ls "$OUT/crashes" 2>/dev/null | sed 's/^/crash report: /'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Stop filming, make the video, collect logs
         if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
         run: |
-          bash tools/.github/mac-call/record_finish.sh "$RUNNER_TEMP/video" "$OUT/real-app.mp4" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$VIDEO_MODE" = always ] || { [ "$VIDEO_MODE" = on-failure ] && [ "$JOB_STATUS" != success ]; }; then
+            bash tools/.github/mac-call/record_finish.sh "$RUNNER_TEMP/video" "$OUT/real-app.mp4" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ "$VIDEO_MODE" != none ]; then
+            touch "$RUNNER_TEMP/video/stop" 2>/dev/null || true
+            echo 'video skipped (all steps passed)' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           mkdir -p "$OUT/app-data"
           (cd "$DATA" 2>/dev/null && find . -type f \( -name '*.log' -o -name '*.json' -o -name '*.txt' -o -name '*.md' \) -size -5M ! -path './models/*' -print0 | xargs -0 -I{} rsync -R {} "$OUT/app-data/") || true
           bash tools/.github/mac-call/alive.sh 'the whole run' > /dev/null 2>&1 || true
@@ -513,17 +596,17 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: mac-real-${{ matrix.os }}-${{ github.run_id }}
+          name: mac-real-${{ matrix.os }}-${{ matrix.shard }}-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/out
             !${{ runner.temp }}/out/*.mp4
           retention-days: 14
 
       - name: Keep the video
-        if: always()
+        if: always() && (env.VIDEO_MODE == 'always' || (env.VIDEO_MODE == 'on-failure' && failure()))
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: video-${{ matrix.os }}-${{ github.run_id }}
+          name: video-${{ matrix.os }}-${{ matrix.shard }}-${{ github.run_id }}
           path: ${{ runner.temp }}/out/*.mp4
           if-no-files-found: ignore
           compression-level: 0

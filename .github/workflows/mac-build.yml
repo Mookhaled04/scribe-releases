@@ -430,7 +430,7 @@ jobs:
         id: onboarding
         run: bash tools/.github/mac-call/ui_test.sh onboarding
 
-      - name: 'Test 2: a call started from the overlay'
+      - name: 'Test 2: a call in the side panel'
         id: call
         if: always() && steps.onboarding.outcome == 'success'
         run: bash tools/.github/mac-call/ui_test.sh call
@@ -439,8 +439,8 @@ jobs:
         if: always() && steps.call.outcome == 'success'
         run: |
           set +e
-          T="$(ls -t "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | head -1)"
-          [ -n "$T" ] || T="$(ls -t "$DATA"/meetings/*/transcripts/live.txt 2>/dev/null | head -1)"
+          T="$(ls -t "$DATA"/calls/*/outputs/transcript.md "$DATA"/meetings/*/outputs/transcript.md 2>/dev/null | head -1)"
+          [ -n "$T" ] || T="$(ls -t "$DATA"/calls/*/transcripts/live.txt "$DATA"/meetings/*/transcripts/live.txt 2>/dev/null | head -1)"
           echo "transcript: $T"
           cp "$T" "$OUT/transcript.txt" 2>/dev/null
           cat "$OUT/transcript.txt"; echo
