@@ -266,6 +266,24 @@ case "hold":
   send(true, false); usleep(400_000)
   while Date() < until { send(true, true); usleep(80_000) }
   send(false, false); usleep(60_000)
+case "taps":
+  // desk taps <keycode> <cmd,shift,alt> <times> [ms between]: short presses, 80 ms each
+  var tapped: CGEventFlags = []
+  for m in args[3].split(separator: ",") {
+    if m == "cmd" { tapped.insert(.maskCommand) }
+    if m == "shift" { tapped.insert(.maskShift) }
+    if m == "alt" { tapped.insert(.maskAlternate) }
+  }
+  for i in 0..<Int(args[4])! {
+    if i > 0 { usleep(UInt32((args.count > 5 ? Int(args[5])! : 150) * 1000)) }
+    for down in [true, false] {
+      let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(Int(args[2])!), keyDown: down)
+      e?.flags = down ? tapped : []
+      e?.post(tap: .cghidEventTap)
+      if down { usleep(80_000) }
+    }
+  }
+  usleep(60_000)
 case "diag":
   // what Accessibility shows of Scribe right now: set results, then element counts by role
   _ = collect(); usleep(1_500_000); roles = [:]

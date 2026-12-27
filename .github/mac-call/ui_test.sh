@@ -487,6 +487,77 @@ detect)
   sleep 8; shot 83-zoom-call-ended
   log 'DETECTION PASSED'
   ;;
+modes)
+  # The four ways the dictation key can work, each picked in Settings, each pressed right and pressed wrong
+  A='Hi Mona, the new prices are ready.'; B='I will send them to you on Friday morning.'
+  say -o "$OUT/first.wav" --file-format=WAVE --data-format=LEI16@48000 "$A"
+  say -o "$OUT/both.wav" --file-format=WAVE --data-format=LEI16@48000 "$A $B"
+  say -o "$OUT/second.wav" --file-format=WAVE --data-format=LEI16@48000 "$B"
+  T="$OUT/modes.txt"; : > "$T"; bad=0; n=0
+  voice() { AUDIODEV="BlackHole 2ch" play -q "$OUT/$1.wav" > /dev/null 2>&1; }
+  typed() { DESK_ONLY=com.apple.TextEdit "$DESK" systree | awk -F'\t' '$1 == "AXTextArea" {print $2}'; }
+  saved() { "$PY" - "$DATA" <<'PYEOF'
+import json, pathlib, sys
+for p in pathlib.Path(sys.argv[1]).glob('*.json'):
+    try: d = json.loads(p.read_text(encoding='utf8'))
+    except Exception: continue
+    if isinstance(d, dict) and isinstance(d.get('dictation'), dict): print(d['dictation'].get('mode', 'hold (never changed)')); break
+PYEOF
+  }
+  page() { # a blank page in front, ready to type in
+    osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null; pkill -x TextEdit; sleep 1
+    n=$((n + 1)); printf '' > "$OUT/page-$n.txt"; textedit_page "$OUT/page-$n.txt"
+  }
+  choose() { # choose <mode id> <name> <the start of what Settings says about it>
+    osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null
+    settings || return 1
+    press 'AXButton:Dictation' 20 "$1-page" || return 1
+    sleep 1; press 'How the key works*' 15 "$1-list" || return 1
+    sleep 1; shot "m-$1-list"
+    press "$3*|$2 $3*" 10 "$1-pick" || return 1
+    sleep 2; shot "m-$1-picked"; log "MODE $2: saved as \"$(saved)\""
+    [ "$(saved | cut -d' ' -f1)" = "$1" ] || { log "FAILED: $2 was not saved"; bad=1; return 1; }
+  }
+  # judge <mode> <what was pressed> <all|first|none>: what should be on the page
+  judge() {
+    local got='' i ok=no low
+    if [ "$3" = none ]; then sleep 14; got="$(typed)"
+    else for i in $(seq 1 70); do got="$(typed)"; [ -n "$got" ] && break; sleep 1; done; sleep 2; got="$(typed)"; fi
+    low="$(echo "$got" | tr 'A-Z' 'a-z')"
+    case "$3" in
+      none) [ -z "$(echo "$got" | tr -d '[:space:]')" ] && ok=yes ;;
+      first) echo "$low" | grep -q prices && ! echo "$low" | grep -q friday && ok=yes ;;
+      all) echo "$low" | grep -q prices && [ "$(echo "$low" | grep -o friday | wc -l | tr -d ' ')" = 1 ] && ok=yes ;;
+    esac
+    shot "m-$n-result"
+    [ "$ok" = yes ] && ok=PASS || { ok=FAIL; bad=1; }
+    printf '%s | %s | %s | should type: %s | typed "%s"\n' "$ok" "$1" "$2" "$3" "$got" >> "$T"; log "$ok: $1, $2 (should type: $3): \"$got\""
+  }
+  mid() { (sleep 3; screencapture -x "$OUT/shots/m-$n-talking.png") & }
+  hold() { # hold <mode> <all|none>: 8 s with the key down
+    page; say_on_film 8 "$1: holding the key and talking"; mid; (sleep 1; voice both) & local v=$!
+    "$DESK" hold 49 alt 8; wait $v; judge "$1" 'hold and talk' "$2"
+  }
+  quiet() { # quiet <mode> <taps> <all|none>: hands free, then silence ends it
+    page; say_on_film 8 "$1: $2 tap(s), then talking with no key held"; mid
+    "$DESK" taps 49 alt "$2"; sleep 0.7; voice both; judge "$1" "$2 tap(s), talk, go quiet" "$3"
+  }
+  stop() { # stop <mode> <taps>: a tap ends it early, so what is said after the tap is not typed
+    page; say_on_film 8 "$1: $2 tap(s), talking, then one tap to stop early"; mid
+    "$DESK" taps 49 alt "$2"; sleep 0.7; voice first; sleep 0.1; "$DESK" taps 49 alt 1; sleep 0.3; voice second
+    judge "$1" "$2 tap(s), talk, tap to stop" first
+  }
+  if choose hold 'Hold or double-tap' 'Hold to talk and let go to type, or'; then
+    hold 'Hold or double-tap' all; quiet 'Hold or double-tap' 2 all; stop 'Hold or double-tap' 2; quiet 'Hold or double-tap' 1 none
+  fi
+  if choose hold_only 'Hold' 'Hold to talk. It types'; then hold Hold all; quiet Hold 2 none; fi
+  if choose tap 'Tap' 'One tap to talk'; then quiet Tap 1 all; stop Tap 1; fi
+  if choose double 'Double-tap' 'Two taps to talk'; then quiet Double-tap 2 all; hold Double-tap none; quiet Double-tap 1 none; fi
+  osascript -e 'tell application "TextEdit" to quit saving no' 2>/dev/null
+  log "$(wc -l < "$T" | tr -d ' ') of 11 presses tried"; cat "$T" | tee -a "$GITHUB_STEP_SUMMARY"
+  [ "$bad" = 0 ] && [ "$(wc -l < "$T" | tr -d ' ')" = 11 ] || { log 'MODES FAILED'; exit 1; }
+  log 'MODES PASSED'
+  ;;
 dictate)
   # Hold the key, talk, let go: the words go into another app. First without the permission to type (the
   # words must wait on the clipboard), then with it. Then a call's window is put beside Scribe.
