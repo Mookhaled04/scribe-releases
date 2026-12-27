@@ -496,12 +496,9 @@ modes)
   T="$OUT/modes.txt"; : > "$T"; bad=0; n=0
   voice() { AUDIODEV="BlackHole 2ch" play -q "$OUT/$1.wav" > /dev/null 2>&1; }
   typed() { DESK_ONLY=com.apple.TextEdit "$DESK" systree | awk -F'\t' '$1 == "AXTextArea" {print $2}'; }
-  saved() { "$PY" - "$DATA" <<'PYEOF'
-import json, pathlib, sys
-for p in pathlib.Path(sys.argv[1]).glob('*.json'):
-    try: d = json.loads(p.read_text(encoding='utf8'))
-    except Exception: continue
-    if isinstance(d, dict) and isinstance(d.get('dictation'), dict): print(d['dictation'].get('mode', 'hold (never changed)')); break
+  saved() { "$PY" - "$HOME/Library/Application Support/Meet Scribe/settings.json" <<'PYEOF'
+import json, sys
+print((json.load(open(sys.argv[1], encoding='utf8')).get('dictation') or {}).get('mode', 'hold (the usual one, never changed)'))
 PYEOF
   }
   page() { # a blank page in front, ready to type in
