@@ -278,6 +278,7 @@ jobs:
       - name: Publish as a draft
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
           # the security job above already passed for this code: the gate skips running its tests again
           SCRIBE_SECURITY_PASSED_RUN: ${{ github.run_id }}
         run: ./scripts/publish_release.ps1 -Draft -Repo $env:GITHUB_REPOSITORY -BuildRoot $env:BUILD_ROOT -AllowUnsignedPreview:($env:ALLOW_UNSIGNED_PREVIEW -eq 'true')
@@ -523,6 +524,7 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           DRAFT: '--draft'
           SCRIBE_SECURITY_PASSED_RUN: ${{ github.run_id }}
@@ -586,6 +588,7 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SCRIBE_SECURITY_PASSED_RUN: ${{ github.run_id }}
         run: |
