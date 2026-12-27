@@ -11,13 +11,11 @@ cat "$V/record.log" 2>/dev/null | tail -20
 command -v ffmpeg > /dev/null || brew install -q ffmpeg > /dev/null 2>&1
 if ls "$V"/part-*.mov > /dev/null 2>&1; then
   for f in "$V"/part-*.mov; do [ -s "$f" ] && echo "file '$f'"; done > "$V/list.txt"
-  # macOS's recorder writes a frame only when the screen changes (up to 60 a second); the shared
-  # video is a steady 60 frames a second, encoded here on the runner, so every player shows it smoothly.
-  # Constant quality, not a fixed bitrate: a still screen costs almost nothing
-  ffmpeg -loglevel warning -y -f concat -safe 0 -i "$V/list.txt" -vf "fps=60,scale='min(1920,iw)':-2,format=yuv420p" \
+  # 15 fps at 1280px wide is crisp for UI review and encodes ~4x faster than 60 fps 1080p on 3-core VMs.
+  ffmpeg -loglevel warning -y -f concat -safe 0 -i "$V/list.txt" -vf "fps=15,scale='min(1280,iw)':-2,format=yuv420p" \
     -c:v h264_videotoolbox -q:v 50 -movflags +faststart "$OUTV" \
-    || ffmpeg -loglevel warning -y -f concat -safe 0 -i "$V/list.txt" -vf "fps=60,scale='min(1920,iw)':-2,format=yuv420p" \
-      -c:v libx264 -preset veryfast -crf 26 -movflags +faststart "$OUTV"
+    || ffmpeg -loglevel warning -y -f concat -safe 0 -i "$V/list.txt" -vf "fps=15,scale='min(1280,iw)':-2,format=yuv420p" \
+      -c:v libx264 -preset ultrafast -crf 28 -movflags +faststart "$OUTV"
 elif ls "$V"/*.jpg > /dev/null 2>&1; then
   ffmpeg -loglevel error -y -framerate 2 -i "$V/%05d.jpg" -vf "scale=1280:-2,format=yuv420p" -c:v libx264 -crf 24 "$OUTV"
 fi
