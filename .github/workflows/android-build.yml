@@ -1,7 +1,7 @@
 # Android APK: builds the Scribe phone app from a branch or tag of the private source repo on this
 # public repo's free runners and keeps the APK as a run artifact (7 days). Nothing is published.
 #
-#   gh workflow run android-build.yml -R Mookhaled04/scribe-releases [-f ref=mobile/app]
+#   gh workflow run android-build.yml -R Mookhaled04/scribe-releases [-f ref=mobile/on-device-stt]
 #
 # The app (mobile/ in the source) carries its own Android project. It signs with the project's
 # committed debug key, the same key as the APK installed on the owner's phone, so the build installs
@@ -17,7 +17,7 @@ on:
       ref:
         description: 'Branch, tag or commit of Mookhaled04/meet-scribe'
         required: true
-        default: mobile/app
+        default: mobile/on-device-stt
 
 permissions:
   contents: read
@@ -61,7 +61,8 @@ jobs:
         run: |
           set -euo pipefail
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          bash ./gradlew :app:assembleRelease   # committed from Windows: no execute bit --no-daemon -PreactNativeArchitectures=arm64-v8a
+          # run through bash: gradlew was committed from Windows without its execute bit
+          bash ./gradlew :app:assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
           apk=app/build/outputs/apk/release/app-release.apk
           ls -la "$apk"
           sha256sum "$apk" | tee "$apk.sha256"
