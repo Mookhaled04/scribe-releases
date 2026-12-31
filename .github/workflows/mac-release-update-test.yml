@@ -175,11 +175,13 @@ jobs:
           for i in $(seq 1 60); do python3 .github/mac-update/old_library.py check "$DATA" > "$RUNNER_TEMP/lib.txt" 2>&1 && break; sleep 2; done
           sed 's/^/library in A: /' "$RUNNER_TEMP/lib.txt" | tee -a "$OUT/library.txt"
           # what a person does: press Restart on the update card (Cmd+Shift+H shows the overlay)
-          if "$DESK" press 'Restart' 20 >> "$OUT/update.txt" 2>&1 || { "$DESK" key 4 cmd,shift; sleep 3; "$DESK" press 'Restart' 20 >> "$OUT/update.txt" 2>&1; }; then
+          # the Space's button says "Restart to apply the update", the overlay's card "Restart"
+          if "$DESK" press 'Restart|Restart to apply the update' 20 >> "$OUT/update.txt" 2>&1 || { "$DESK" key 4 cmd,shift; sleep 3; "$DESK" press 'Restart|Restart to apply the update' 20 >> "$OUT/update.txt" 2>&1; }; then
             echo 'pressed Restart' | tee -a "$OUT/update.txt"
           else
             echo 'no Restart button found: quitting instead (install on quit)' | tee -a "$OUT/update.txt"
             "$DESK" tree "$OUT/ax-tree.txt" 2>/dev/null
+            echo '--- what was on screen instead'; "$DESK" windows 2>&1 | head -12; grep -iE 'button|heading|statictext' "$OUT/ax-tree.txt" 2>/dev/null | cut -c1-160 | head -40; echo '---'
             screencapture -x "$OUT/shots/02b-no-restart.png"
             osascript -e 'tell application "Scribe" to quit' 2>&1 | tee -a "$OUT/update.txt"
           fi
@@ -233,6 +235,24 @@ jobs:
           grep -q "installed version: $VER_B " "$OUT/result.txt" && grep -q 'running: yes' "$OUT/result.txt" && grep -q 'verified' "$OUT/result.txt" \
             && grep -q 'password dialog after the update: no' "$OUT/result.txt" && grep -q 'SECRET_BOX helper key' "$OUT/result.txt"
 
+      - name: 'Check 4b: a second start of to_tag'
+        timeout-minutes: 4
+        run: |
+          set +e
+          LOG="$DATA/logs/debug.log"; sleep 3
+          OFF=$(stat -f %z "$LOG" 2>/dev/null || echo 0)
+          open /Applications/Scribe.app
+          for i in $(seq 1 90); do tail -c +$((OFF + 1)) "$LOG" 2>/dev/null | grep -q ENGINE_INTEGRITY && break; sleep 1; done
+          sleep 15; screencapture -x "$OUT/shots/04-B-second.png"
+          {
+            echo "second start, running: $(pgrep -f '/Applications/Scribe.app/Contents/MacOS' > /dev/null && echo yes || echo no)"
+            echo "second start, integrity: $(tail -c +$((OFF + 1)) "$LOG" | grep ENGINE_INTEGRITY | tail -1 | cut -c1-200)"
+            echo "second start, permissions: $(tail -c +$((OFF + 1)) "$LOG" | grep MAC_PERMISSIONS | tail -1 | cut -c1-200)"
+          } | tee "$OUT/second.txt"
+          osascript -e 'tell application "Scribe" to quit' > /dev/null 2>&1; sleep 5
+          pkill -f '/Applications/Scribe.app/Contents' 2> /dev/null
+          grep -q 'running: yes' "$OUT/second.txt" && grep -q 'integrity: .*verified' "$OUT/second.txt"
+
       - name: 'Check 5: every made-up call, note and task is still there after the second start'
         if: always()
         run: |
@@ -247,7 +267,7 @@ jobs:
           {
             echo "### ${{ matrix.os }}: ${{ inputs.from_tag }} -> ${{ inputs.to_tag }}"
             echo '```'
-            cat "$OUT/feed.txt" "$OUT/signature.txt" "$OUT/tcc.txt" "$OUT/result.txt" "$OUT/library.txt" 2>/dev/null
+            cat "$OUT/feed.txt" "$OUT/signature.txt" "$OUT/tcc.txt" "$OUT/result.txt" "$OUT/second.txt" "$OUT/library.txt" 2>/dev/null
             echo '--- update log'
             grep -v '^ *|' "$OUT/update.txt" 2>/dev/null | tail -30
             echo '```'
