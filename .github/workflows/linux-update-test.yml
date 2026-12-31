@@ -25,7 +25,7 @@ jobs:
           gh release download "$OLD" -R "$GITHUB_REPOSITORY" -p '*-amd64.deb' -D old
           gh run download "$BUILD_RUN" -R "$GITHUB_REPOSITORY" -n "meet-scribe-$VERSION-linux" -D new
           sudo apt-get update -qq; sudo apt-get install -y -qq xvfb imagemagick dbus-x11 > /dev/null
-          bash linux-update-test/run.sh "sudo apt-get install -y -qq" "$(ls old/*.deb)" "$(find new -name '*.deb')"
+          bash linux-update-test/run.sh "sudo apt-get install -y -qq -o DPkg::Lock::Timeout=180" "$(ls old/*.deb)" "$(find new -name '*.deb')"
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with: { name: 'ubuntu-${{ matrix.old }}', path: shots }
