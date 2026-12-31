@@ -229,28 +229,34 @@ onboarding)
   # what a Mac asks: the sound of the call, and typing into other apps
   if "$DESK" has 'Two things your Mac asks|One thing your Mac asks' 15 > /dev/null 2>&1; then
     sleep 1; shot 10-mac-asks
-    press 'Allow' 10 hear-allow || exit 1
+    # since 0.8.0-daybreak.4 each one is a switch; the first asks the Mac by itself as the page opens
     sysallow onboarding-system-audio 15
-    if "$DESK" has 'On' 45 > /dev/null 2>&1; then log 'MAC SOUND: heard the two notes, On'; echo 'onboarding sound: On' >> "$OUT/permissions.txt"
-    else
-      log 'MAC SOUND: not heard'; echo 'onboarding sound: not heard' >> "$OUT/permissions.txt"; shot 11-sound-not-heard
-      press 'Open settings' 5 sound-settings && { sleep 5; shot 11-sound-settings; "$DESK" systree > "$OUT/tree/11-sound-settings.system.txt" 2>&1; osascript -e 'quit app "System Settings"' 2>/dev/null; sleep 2; }
-    fi
+    # waiting for the Mac, the switch cannot be pressed; once it heard the two notes, it can
+    heard=0
+    for i in $(seq 1 30); do
+      "$DESK" tree "$OUT/tree/mac-poll.txt" 2>/dev/null
+      if grep -q 'Nothing heard yet\|Turn on Scribe under “Screen' "$OUT/tree/mac-poll.txt"; then break; fi
+      if [ "$("$DESK" value 'AXCheckBox:Other people’s voices' 2)" = 1 ] && ! grep -q '^AXCheckBox	Other people’s voices.*disabled' "$OUT/tree/mac-poll.txt"; then heard=1; break; fi
+      sleep 1.5
+    done
+    if [ "$heard" = 1 ]; then log 'MAC SOUND: heard the two notes, On'; echo 'onboarding sound: On' >> "$OUT/permissions.txt"
+    else log 'MAC SOUND: not heard'; echo 'onboarding sound: not heard' >> "$OUT/permissions.txt"; shot 11-sound-not-heard; fi
     shot 11-after-sound
     # Accessibility: macOS shows its own card, then the switch is in System Settings
-    if "$DESK" has 'Write for you' 3 > /dev/null 2>&1 && press 'Allow' 10 write-allow; then
+    if press 'AXCheckBox:Typing in other apps' 10 write-switch; then
       sleep 4; shot 12-accessibility-prompt; "$DESK" systree > "$OUT/tree/12-accessibility-prompt.system.txt" 2>&1
       "$DESK" syspress 'Deny|Not Now' 5 > /dev/null 2>&1 && sleep 1
-      press 'Open settings' 10 accessibility-settings && { sleep 6; shot 13-accessibility-settings; "$DESK" systree > "$OUT/tree/13-accessibility-settings.system.txt" 2>&1; }
-      # which list the button opened, and what Scribe calls it
-      log "SETTINGS TITLE: $(osascript -e 'tell application "System Events" to get name of window 1 of process "System Settings"' 2>&1 | head -1)"
       log "SCRIBE SAYS: $("$DESK" tree | grep -o 'Turn on Scribe under[^	]*' | head -1)"
       osascript -e 'quit app "System Settings"' 2>/dev/null
       # the switch needs the owner's password: write what it writes, and say so as Settings does
       bash "$TOOLS/../mac-update/grant_tcc.sh" "$(codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => //p')" accessibility | tee -a "$OUT/ui-$phase.log"
     fi
     if "$DESK" has 'Next' 20 > /dev/null 2>&1; then log 'MAC PAGE: both on'; shot 14-mac-both; press 'Next' 5 mac-next || exit 1
-    else log 'MAC PAGE: gone on without all of it'; shot 14-mac-not-both; press 'Not now' 10 mac-not-now || exit 1; fi
+    else
+      # he turns into a warning first and says what stays off
+      log 'MAC PAGE: gone on without all of it'; shot 14-mac-not-both; press 'Not now' 10 mac-not-now || exit 1
+      sleep 1; shot 14-mac-warning; press 'Go on without it' 10 mac-go-on || exit 1
+    fi
   fi
 
   # the call: he rings, you answer and talk, he gets it, you end it
@@ -321,14 +327,15 @@ settings)
   settings || exit 1
   sleep 3; shot 30-settings
   failed=0
-  for row in Appearance Recording Notifications Transcript Notes Privacy Storage Models 'Wake word' People Projects Calendar Connectors About; do
-    name="$(echo "$row" | tr ' A-Z' '-a-z')"
+  # the pages since 0.8.0-daybreak.4 (views/settings_pages.js in the source repo)
+  for row in 'Plan & usage' 'You & people' Recording Notes Dictation AI Calendar 'Cloud & sharing' General Permissions 'Speech & hardware' 'Privacy & export' Storage 'Help & about'; do
+    name="$(echo "$row" | tr -d '&' | tr -s ' ' | tr ' A-Z' '-a-z')"
     # a Pro page's row is read with its tag ("Connectors Pro")
     if press "$row|$row Pro" 20 "settings-$name"; then
       sleep 3; shot "31-settings-$name"
-      # the page that opened is the one asked for: its title, right of the list
-      page="$(awk -F'	' '$1 == "AXStaticText" || $1 == "AXHeading" {split($3, r, " "); if (r[1] > 270 && r[1] < 300 && r[2] < 130) {print $2; exit}}' "$OUT/tree/31-settings-$name.txt")"
-      [ "$page" = "$row" ] || { log "FAILED: $row opened \"$page\""; failed=1; }
+      # the page that opened is the one asked for: its title, right of the list and near the top
+      awk -F'\t' -v want="$row" '($1 == "AXStaticText" || $1 == "AXHeading") && $2 == want {split($3, r, " "); if (r[1] > 230 && r[2] < 200) ok = 1} END {exit !ok}' "$OUT/tree/31-settings-$name.txt" \
+        || { log "FAILED: $row did not open its page"; failed=1; }
     else failed=1; fi
     # Recording holds Detect meeting calls: the meeting apps with their icons (Zoom, Teams, Slack and
     # Discord are installed on this runner; reading their icons quit 0.5.0-daybreak.1 at launch)
@@ -341,8 +348,8 @@ settings)
   ;;
 model)
   settings || exit 1
-  # Settings > Models since 2026-12: a row for each model, with In use, Download or Use this beside it
-  press 'Models' 20 models || exit 1
+  # Settings > Speech & hardware since 0.8.0-daybreak.4: a row for each model, with In use, Download or Use this beside it
+  press 'Speech & hardware' 20 models || exit 1
   waitfor 'In use|Next call' 30 speech-model || exit 1
   sleep 2; shot 40-speech-model
   # the model in use is the name on the same row as "In use"
@@ -484,8 +491,8 @@ detect)
   settings || exit 1
   press Recording 20 recording || exit 1
   sleep 2
-  if ! "$DESK" has 'Detect meeting calls On for*|On for*' 3 > /dev/null; then press 'Detect meeting calls' 20 detect-switch || exit 1; fi
-  waitfor 'Detect meeting calls On for*|On for*' 20 detect-on || exit 1
+  if ! "$DESK" has 'Auto-detect calls On for*|On for*' 3 > /dev/null; then press 'Auto-detect calls' 20 detect-switch || exit 1; fi
+  waitfor 'Auto-detect calls On for*|On for*' 20 detect-on || exit 1
   sleep 2; shot 80-detect-on
   osascript -e 'tell application "System Events" to keystroke "h" using command down' 2>/dev/null
   open -a /Applications/zoom.us.app
