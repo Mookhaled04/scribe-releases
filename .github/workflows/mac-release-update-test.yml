@@ -44,6 +44,10 @@ on:
         description: 'With feed=draft: take to_tag from this Mac build or Release run'
         required: false
         default: ''
+      only:
+        description: 'Just one macOS (macos-15, macos-26 or xcode-27); empty runs all three'
+        required: false
+        default: ''
       how:
         description: 'restart: press Restart; quit: quit Scribe, as people on 27.1.1 and older must'
         type: choice
@@ -60,7 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, xcode-27]
+        os: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["macos-15","macos-26","xcode-27"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -298,6 +302,13 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           mkdir -p "$OUT/app-logs"; cp "$DATA"/logs/*.log "$DATA"/logs/*.jsonl "$OUT/app-logs/" 2>/dev/null || true
+
+      - name: The app's own logs
+        if: always()
+        run: |
+          mkdir -p "$OUT/app-logs"; cp "$DATA"/logs/*.log "$DATA"/logs/*.jsonl "$OUT/app-logs/" 2>/dev/null || true
+          grep -nE 'APP_WHEN_READY|MAC_PERMISSIONS|SECRET_BOX|Calendar|HUD held|APP_QUIT|restarting' "$DATA/logs/debug.log" | cut -c1-200 || true
+          security dump-keychain 2>/dev/null | grep -E '"svce"|"cdat"|"acct"' | grep -iA2 -B2 scribe || true
 
       - name: Stop recording, make the video
         if: always()
