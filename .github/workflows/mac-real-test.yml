@@ -117,6 +117,7 @@ jobs:
     timeout-minutes: 110
     env:
       SHIM_PORT: '47811'
+      FAKE_NOTCH: ${{ matrix.os == 'macos-26' && '200x37' || '' }}
       SKIP: ${{ matrix.shard == 'core' && '8,9,10,11' || (matrix.shard == 'audio' && '2,3,4,5,6,7,11' || (matrix.shard == 'dictate' && '2,3,4,5,6,7,8,9,10' || inputs.skip)) }}
       VIDEO_MODE: ${{ inputs.video || 'none' }}
     steps:
