@@ -206,6 +206,7 @@ jobs:
           if [ '${{ inputs.how }}' = restart ] && { "$DESK" axpress 'Restart|Restart to apply the update' 20 >> "$OUT/update.txt" 2>&1 || { "$DESK" key 4 cmd,shift; sleep 3; "$DESK" axpress 'Restart|Restart to apply the update' 20 >> "$OUT/update.txt" 2>&1; }; }; then
             echo 'pressed Restart' | tee -a "$OUT/update.txt"
           else
+            sleep 40   # macOS's updater takes the download over first
             echo 'no Restart button found: quitting instead (install on quit)' | tee -a "$OUT/update.txt"
             "$DESK" tree "$OUT/ax-tree.txt" 2>/dev/null
             echo '--- what was on screen instead'; "$DESK" windows 2>&1 | head -12; grep -iE 'button|heading|statictext' "$OUT/ax-tree.txt" 2>/dev/null | cut -c1-160 | head -40; echo '---'
@@ -241,7 +242,8 @@ jobs:
           NOW="$(defaults read /Applications/Scribe.app/Contents/Info CFBundleShortVersionString)"
           open /Applications/Scribe.app
           for i in $(seq 1 90); do tail -c +$((OFF + 1)) "$LOG" 2>/dev/null | grep -q MAC_PERMISSIONS && break; sleep 1; done
-          sleep 3; screencapture -x "$OUT/shots/03-B-open.png"
+          # the first time it goes online is about 10 s in: only then does a keychain window come
+          sleep 30; screencapture -x "$OUT/shots/03-B-open.png"
           AGENT="$(pgrep -x SecurityAgent > /dev/null && echo 'yes: a keychain or password dialog is up' || echo no)"
           {
             echo "password dialog after the update: $AGENT"
