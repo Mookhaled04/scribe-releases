@@ -84,8 +84,10 @@ jobs:
         if: inputs.feed == 'github'
         run: |
           set -euo pipefail
-          # a prerelease asks for its channel's file; both must name to_tag's zip
-          for f in daybreak-mac.yml latest-mac.yml; do
+          # a prerelease asks for its channel's file (0.8.0-daybreak.4: daybreak, 27.1.1-preview.1: preview);
+          # both must name to_tag's zip
+          CH="$(echo "$VER_B" | sed -nE 's/^[0-9.]+-([A-Za-z]+).*/\1/p')"
+          for f in ${CH:+"$CH-mac.yml"} latest-mac.yml; do
             echo "--- $f from $TO_TAG"
             curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$TO_TAG/$f" | tee "$OUT/$f" | head -4
             grep -q "^version: $VER_B$" "$OUT/$f"
@@ -147,6 +149,9 @@ jobs:
           nohup bash .github/mac-call/record.sh "$RUNNER_TEMP/video" > /dev/null 2>&1 &
           sleep 6; echo "recording with: $(cat "$RUNNER_TEMP/video/method" 2>/dev/null)" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: 'Made-up calls, notes and tasks, there before A opens'
+        run: python3 .github/mac-update/old_library.py make "$DATA" | tee "$OUT/library.txt"
+
       - name: 'Check 3: A finds, downloads and installs to_tag from GitHub'
         timeout-minutes: 20
         run: |
@@ -166,6 +171,9 @@ jobs:
           grep -E 'update_' "$DATA/logs/events.jsonl" 2>/dev/null | tee -a "$OUT/update.txt"
           screencapture -x "$OUT/shots/02-A-downloaded.png"
           echo "A's permissions: $(grep MAC_PERMISSIONS "$LOG" | tail -1 | cut -c1-300)" | tee "$OUT/permissions-A.txt" | tee -a "$OUT/update.txt"
+          # the made-up calls in A, before the update: without them there the check after it says nothing
+          for i in $(seq 1 60); do python3 .github/mac-update/old_library.py check "$DATA" > "$RUNNER_TEMP/lib.txt" 2>&1 && break; sleep 2; done
+          sed 's/^/library in A: /' "$RUNNER_TEMP/lib.txt" | tee -a "$OUT/library.txt"
           # what a person does: press Restart on the update card (Cmd+Shift+H shows the overlay)
           if "$DESK" press 'Restart' 20 >> "$OUT/update.txt" 2>&1 || { "$DESK" key 4 cmd,shift; sleep 3; "$DESK" press 'Restart' 20 >> "$OUT/update.txt" 2>&1; }; then
             echo 'pressed Restart' | tee -a "$OUT/update.txt"
@@ -225,13 +233,21 @@ jobs:
           grep -q "installed version: $VER_B " "$OUT/result.txt" && grep -q 'running: yes' "$OUT/result.txt" && grep -q 'verified' "$OUT/result.txt" \
             && grep -q 'password dialog after the update: no' "$OUT/result.txt" && grep -q 'SECRET_BOX helper key' "$OUT/result.txt"
 
+      - name: 'Check 5: every made-up call, note and task is still there after the second start'
+        if: always()
+        run: |
+          set -o pipefail
+          grep -q 'library in A: PASS' "$OUT/library.txt" || echo 'library: A never had it whole, so the carry-over was not tested' | tee -a "$OUT/library.txt"
+          python3 .github/mac-update/old_library.py check "$DATA" 2>&1 | sed 's/^/library in B: /' | tee -a "$OUT/library.txt"
+          grep -q 'library in A: PASS' "$OUT/library.txt" && grep -q 'library in B: PASS' "$OUT/library.txt"
+
       - name: Summary
         if: always()
         run: |
           {
             echo "### ${{ matrix.os }}: ${{ inputs.from_tag }} -> ${{ inputs.to_tag }}"
             echo '```'
-            cat "$OUT/feed.txt" "$OUT/signature.txt" "$OUT/tcc.txt" "$OUT/result.txt" 2>/dev/null
+            cat "$OUT/feed.txt" "$OUT/signature.txt" "$OUT/tcc.txt" "$OUT/result.txt" "$OUT/library.txt" 2>/dev/null
             echo '--- update log'
             grep -v '^ *|' "$OUT/update.txt" 2>/dev/null | tail -30
             echo '```'
