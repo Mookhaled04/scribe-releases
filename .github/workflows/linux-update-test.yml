@@ -8,12 +8,13 @@ permissions:
   contents: read
   actions: read
 env:
-  OLD: v0.8.0-daybreak.4
-  VERSION: 27.1.0-preview.1
-  BUILD_RUN: '52940034850'
+  VERSION: 27.1.2-preview.1
+  BUILD_RUN: '52977432007'
   GH_TOKEN: ${{ github.token }}
 jobs:
   ubuntu:
+    strategy: { fail-fast: false, matrix: { old: [v0.8.0-daybreak.4, v27.1.0-preview.1] } }
+    env: { OLD: '${{ matrix.old }}' }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -27,8 +28,10 @@ jobs:
           bash linux-update-test/run.sh "sudo apt-get install -y -qq" "$(ls old/*.deb)" "$(find new -name '*.deb')"
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with: { name: ubuntu, path: shots }
+        with: { name: 'ubuntu-${{ matrix.old }}', path: shots }
   fedora:
+    strategy: { fail-fast: false, matrix: { old: [v0.8.0-daybreak.4, v27.1.0-preview.1] } }
+    env: { OLD: '${{ matrix.old }}' }
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     container: { image: 'fedora:43', options: --shm-size=1g }
@@ -44,4 +47,4 @@ jobs:
           bash linux-update-test/run.sh "dnf install -y -q" "$(ls old/*.rpm)" "$(find new -name '*.rpm')" tester
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with: { name: fedora, path: shots }
+        with: { name: 'fedora-${{ matrix.old }}', path: shots }
