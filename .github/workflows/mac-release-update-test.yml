@@ -36,8 +36,22 @@ on:
         type: choice
         options: [github, draft]
         default: github
+      from_run:
+        description: 'With feed=draft: take from_tag from this Mac build or Release run'
+        required: false
+        default: ''
+      to_run:
+        description: 'With feed=draft: take to_tag from this Mac build or Release run'
+        required: false
+        default: ''
+      how:
+        description: 'restart: press Restart; quit: quit Scribe, as people on 27.1.1 and older must'
+        type: choice
+        options: [restart, quit]
+        default: restart
 
 permissions:
+  actions: read   # a run's files
   # write only because draft releases are listed to tokens with push access; nothing is written
   contents: write
 
@@ -68,14 +82,20 @@ jobs:
           FROM="${{ inputs.from_tag }}"; TO="${{ inputs.to_tag }}"
           echo "VER_A=${FROM#v}" >> "$GITHUB_ENV"; echo "VER_B=${TO#v}" >> "$GITHUB_ENV"
           echo "DATA=$HOME/Library/Application Support/Scribe" >> "$GITHUB_ENV"
-          gh release download "$FROM" -R "$GITHUB_REPOSITORY" -p '*-arm64.dmg' -D "$RUNNER_TEMP/A"
-          gh release download "$TO" -R "$GITHUB_REPOSITORY" -p '*-arm64-mac.zip' -D "$RUNNER_TEMP/Bzip"
+          # from a release, or from the files a build run kept
+          get() { local run="$1" tag="$2" dir="$3"; shift 3; mkdir -p "$dir"
+            if [ -z "$run" ]; then local a=(); for p in "$@"; do a+=(-p "$p"); done; gh release download "$tag" -R "$GITHUB_REPOSITORY" "${a[@]}" -D "$dir"; return; fi
+            [ -d "$RUNNER_TEMP/run-$run" ] || gh run download "$run" -R "$GITHUB_REPOSITORY" -p '*mac*' -D "$RUNNER_TEMP/run-$run"
+            local n=0; for p in "$@"; do while IFS= read -r f; do cp "$f" "$dir/"; n=$((n+1)); done < <(find "$RUNNER_TEMP/run-$run" -type f -name "$p"); done; [ "$n" -gt 0 ]; }
+          FR="${{ inputs.from_run }}"; TR="${{ inputs.to_run }}"
+          get "$FR" "$FROM" "$RUNNER_TEMP/A" '*-arm64.dmg'
+          get "$TR" "$TO" "$RUNNER_TEMP/Bzip" '*-arm64-mac.zip'
           if [ "${{ inputs.feed }}" = draft ]; then
             # the feed a person's Mac would read: to_tag's zip, blockmap and channel files, plus
             # from_tag's blockmap (electron-updater diffs against it before a full download)
             mkdir -p "$RUNNER_TEMP/feed"
-            gh release download "$TO" -R "$GITHUB_REPOSITORY" -p '*-mac.zip' -p '*-mac.zip.blockmap' -p '*-mac.yml' -D "$RUNNER_TEMP/feed"
-            gh release download "$FROM" -R "$GITHUB_REPOSITORY" -p '*-mac.zip.blockmap' -D "$RUNNER_TEMP/feed"
+            get "$TR" "$TO" "$RUNNER_TEMP/feed" '*-mac.zip' '*-mac.zip.blockmap' '*-mac.yml'
+            get "$FR" "$FROM" "$RUNNER_TEMP/feed" '*-mac.zip.blockmap'
             ls -la "$RUNNER_TEMP/feed"
           fi
           ls -la "$RUNNER_TEMP/A" "$RUNNER_TEMP/Bzip"
@@ -177,7 +197,7 @@ jobs:
           sed 's/^/library in A: /' "$RUNNER_TEMP/lib.txt" | tee -a "$OUT/library.txt"
           # what a person does: press Restart on the update card (Cmd+Shift+H shows the overlay)
           # the Space's button says "Restart to apply the update", the overlay's card "Restart"
-          if "$DESK" axpress 'Restart|Restart to apply the update' 20 >> "$OUT/update.txt" 2>&1 || { "$DESK" key 4 cmd,shift; sleep 3; "$DESK" axpress 'Restart|Restart to apply the update' 20 >> "$OUT/update.txt" 2>&1; }; then
+          if [ '${{ inputs.how }}' = restart ] && { "$DESK" axpress 'Restart|Restart to apply the update' 20 >> "$OUT/update.txt" 2>&1 || { "$DESK" key 4 cmd,shift; sleep 3; "$DESK" axpress 'Restart|Restart to apply the update' 20 >> "$OUT/update.txt" 2>&1; }; }; then
             echo 'pressed Restart' | tee -a "$OUT/update.txt"
           else
             echo 'no Restart button found: quitting instead (install on quit)' | tee -a "$OUT/update.txt"
@@ -235,7 +255,7 @@ jobs:
             echo "microphone: the grant never reached A, so the carry-over was not tested (see tcc.txt)" | tee -a "$OUT/result.txt"
           fi
           pkill -f '/Applications/Scribe.app/Contents' 2> /dev/null
-          grep -q "installed version: $VER_B " "$OUT/result.txt" && grep -q 'running: yes' "$OUT/result.txt" && grep -q 'signature intact: yes' "$OUT/result.txt" && grep -q 'Restart reached the updater: yes' "$OUT/update.txt" \
+          grep -q "installed version: $VER_B " "$OUT/result.txt" && grep -q 'running: yes' "$OUT/result.txt" && grep -q 'signature intact: yes' "$OUT/result.txt" && { [ '${{ inputs.how }}' = quit ] || grep -q 'Restart reached the updater: yes' "$OUT/update.txt"; } \
             && grep -q 'password dialog after the update: no' "$OUT/result.txt" && grep -q 'SECRET_BOX helper key' "$OUT/result.txt"
 
       - name: 'Check 4b: a second start of to_tag'
