@@ -7,16 +7,19 @@ on:
 permissions:
   contents: write   # reading a draft's files needs it
 env:
-  OLD: v0.8.0-daybreak.4
-  NEW: v27.1.0-preview.1
+  NEW: v27.1.2-preview.1
   GH_TOKEN: ${{ github.token }}
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        kind: [clean, update]
-    name: ${{ matrix.kind }}
+        include:
+          - { kind: clean, old: '' }
+          - { kind: update, old: v0.8.0-daybreak.4 }
+          - { kind: update, old: v27.1.0-preview.1 }
+    name: ${{ matrix.kind }} ${{ matrix.old }}
+    env: { OLD: '${{ matrix.old }}' }
     runs-on: windows-latest
     timeout-minutes: 20
     defaults: { run: { shell: pwsh } }
@@ -36,4 +39,4 @@ jobs:
         run: ./win-update-test/run.ps1 -Kind ${{ matrix.kind }}
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with: { name: 'win-${{ matrix.kind }}', path: shots, if-no-files-found: warn }
+        with: { name: 'win-${{ matrix.kind }}${{ matrix.old }}', path: shots, if-no-files-found: warn }
