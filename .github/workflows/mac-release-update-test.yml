@@ -143,6 +143,8 @@ jobs:
         if: inputs.feed == 'draft'
         run: |
           set -euo pipefail
+          # a build run keeps one of the two names; a release has both
+          (cd "$RUNNER_TEMP/feed"; Y="$(ls preview-mac.yml latest-mac.yml 2>/dev/null | head -1)"; for f in preview-mac.yml latest-mac.yml; do [ -f "$f" ] || cp "$Y" "$f"; done)
           for f in preview-mac.yml latest-mac.yml; do grep -q "^version: $VER_B$" "$RUNNER_TEMP/feed/$f"; done
           cp "$RUNNER_TEMP/feed/latest-mac.yml" "$RUNNER_TEMP/feed/daybreak-mac.yml"   # what a Daybreak asks a plain feed for
           cd "$RUNNER_TEMP/feed" && nohup python3 -m http.server 8471 --bind 127.0.0.1 > "$OUT/feed-server.log" 2>&1 &
