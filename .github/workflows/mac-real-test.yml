@@ -30,7 +30,8 @@
 # test 4 the other, and test 4 ends by checking the menu shows both on the computer. The screen is
 # recorded as a real video (record.sh: macOS's own recorder), kept as real-app.mp4.
 #
-# The dmg comes from a mac-build run (from_run) or a release, a draft included (tag).
+# The dmg comes from a Mac build run or a Release run (from_run), or from a public release (tag). For a
+# draft give the Release run: this job may only read, and GitHub shows a draft only to who may write.
 # Run: gh workflow run mac-real-test.yml -R Mookhaled04/scribe-releases -f ref=main -f from_run=<id>
 #      gh workflow run mac-real-test.yml -R Mookhaled04/scribe-releases -f ref=v0.5.0-daybreak.2 -f tag=v0.5.0-daybreak.2
 name: Mac real-app test
@@ -43,11 +44,11 @@ on:
         required: true
         default: main
       from_run:
-        description: 'mac-build run id whose dmg to test'
+        description: 'Mac build or Release run id whose dmg to test'
         required: false
         default: ''
       tag:
-        description: 'Or: release tag whose dmg to test (a draft works)'
+        description: 'Or: public release tag whose dmg to test'
         required: false
         default: ''
       only:
@@ -142,7 +143,7 @@ jobs:
         if: inputs.from_run != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          pattern: meet-scribe-*-macos-arm64
+          pattern: meet-scribe-*-macos*   # a Mac build run's, or a Release run's (a draft)
           path: ${{ runner.temp }}/dist
           merge-multiple: true
           run-id: ${{ inputs.from_run }}
