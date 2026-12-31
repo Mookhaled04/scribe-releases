@@ -347,6 +347,17 @@ jobs:
           sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize | paste -sd ' ' - | awk '{printf "chip: %s %s %s, cores: %s, memory: %.1f GB\n", $1, $2, $3, $4, $5/1073741824}'
           system_profiler SPDisplaysDataType | grep -E 'Chipset|Metal|Resolution' || true
 
+      # the onboarding says hi out loud: ui_test.sh plays it into BlackHole 2ch (as in mac-real-test.yml)
+      - name: Virtual audio (a microphone and speakers the tests can play into)
+        run: |
+          set -euo pipefail
+          brew install -q --cask blackhole-2ch blackhole-16ch > /dev/null
+          brew install -q switchaudio-osx sox > /dev/null
+          sudo killall coreaudiod || true
+          for i in $(seq 1 20); do SwitchAudioSource -a -t input 2>/dev/null | grep -q 'BlackHole 2ch' && break; sleep 1; done
+          SwitchAudioSource -t input -s 'BlackHole 2ch'
+          SwitchAudioSource -t output -s 'BlackHole 16ch'
+
       - name: Install from the dmg
         run: |
           set -euo pipefail
