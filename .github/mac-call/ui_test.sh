@@ -177,7 +177,8 @@ cloud_card() { # cloud_card <seconds to wait for it>
 space() { open "$APP"; sleep 4; cloud_card 1; }
 # the overlay panel stays open after a call and covers the right half of the Space: fold it to the
 # island first, as a person would before working in Settings
-settings() { "$DESK" press Minimize 3 > /dev/null 2>&1 && sleep 1; space; press 'Settings' 30 open-settings; }
+# the gear also says what needs a look since 0.8.0-daybreak.4: "Settings. Microphone: Not allowed yet"
+settings() { "$DESK" press Minimize 3 > /dev/null 2>&1 && sleep 1; space; press 'Settings|Settings. *' 30 open-settings; }
 
 case "$phase" in
 onboarding)
@@ -700,7 +701,7 @@ relaunch)
   fi
   sleep 8
   space
-  waitfor 'Settings' 120 space-after-relaunch || exit 1
+  waitfor 'Settings|Settings. *' 120 space-after-relaunch || exit 1
   sleep 4; shot 50-after-relaunch
   log 'RELAUNCH PASSED'
   ;;
