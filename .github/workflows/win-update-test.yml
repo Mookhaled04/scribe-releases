@@ -7,8 +7,8 @@ on:
 permissions:
   contents: write   # reading a draft's files needs it
 env:
-  OLD: v0.5.0-daybreak.1
-  NEW: v0.8.0-daybreak.1
+  OLD: v0.8.0-daybreak.4
+  NEW: v27.1.0-preview.1
   GH_TOKEN: ${{ github.token }}
 jobs:
   test:
@@ -27,11 +27,11 @@ jobs:
         run: |
           mkdir old, new, shots | Out-Null
           if ('${{ matrix.kind }}' -eq 'update') { gh release download $env:OLD -R $env:GITHUB_REPOSITORY -p 'Meet-Scribe-Setup-*.exe' -D old; if ($LASTEXITCODE) { throw 'old download failed' } }
-          gh release download $env:NEW -R $env:GITHUB_REPOSITORY -p 'Meet-Scribe-Setup-*.exe' -p 'SHA256SUMS.txt' -p 'daybreak.yml' -D new; if ($LASTEXITCODE) { throw 'new download failed' }
+          gh release download $env:NEW -R $env:GITHUB_REPOSITORY -p 'Meet-Scribe-Setup-*.exe' -p 'SHA256SUMS.txt' -p 'latest.yml' -D new; if ($LASTEXITCODE) { throw 'new download failed' }
           $f = Get-Item new\*.exe; $h = (Get-FileHash $f).Hash.ToLower(); "$($f.Name) $($f.Length) $h"
           if (-not (Select-String -Path new\SHA256SUMS.txt -SimpleMatch $h)) { throw 'the installer does not match SHA256SUMS.txt' }
           $b = [Convert]::ToBase64String([Security.Cryptography.SHA512]::Create().ComputeHash([IO.File]::ReadAllBytes($f.FullName)))
-          if (-not (Select-String -Path new\daybreak.yml -SimpleMatch $b)) { throw 'the update feed names another file' }
+          if (-not (Select-String -Path new\latest.yml -SimpleMatch $b)) { throw 'the update feed names another file' }
       - name: Install, open, check
         run: ./win-update-test/run.ps1 -Kind ${{ matrix.kind }}
       - if: always()
