@@ -99,6 +99,16 @@ start_call() { # start_call <step name>
   "$DESK" press 'Show overlay*' 2 > /dev/null 2>&1 && { log 'the overlay was hidden: shown again'; sleep 3; }
   press 'New meeting*' 60 "$1-new" || return 1
   sleep 1; shot "$1-start-card"
+  # what a call needs first (0.8.0-daybreak.4). The first run allowed both, so this card is a failure here: it is noted
+  # for the end of the step, and answered as a person would, to see whether that gets them to their call
+  if "$DESK" has 'Scribe needs to hear the call' 4 > /dev/null 2>&1; then
+    log "ASKED AGAIN: microphone $("$DESK" value 'AXCheckBox:Microphone' 2), others $("$DESK" value 'AXCheckBox:Other people’s voices' 2)"
+    shot "$1-needs"; echo "$1" >> "$OUT/asked-again.txt"
+    [ "$("$DESK" value 'AXCheckBox:Microphone' 2)" = 1 ] || { "$DESK" press 'AXCheckBox:Microphone' 5; sysallow "$1-microphone-again" 6; }
+    sleep 3; shot "$1-needs-answered"
+    press 'Start the call' 10 "$1-needs-start" || return 1
+    log 'the card let the call start'
+  fi
   # since 0.5.0-daybreak.3 New meeting starts the call by itself, with Cancel for its first seconds
   "$DESK" has 'Cancel|End|End the call|End meeting|I understand, start' 8 > /dev/null 2>&1 && { log 'New meeting started the call'; return 0; }
   # the companion can pass over the button as the start card opens: a person presses again, and each miss is in the log
@@ -156,7 +166,15 @@ consent() { # consent <required 0|1>
   return 0
 }
 # Scribe's Space in front, then its Settings
-space() { open "$APP"; sleep 4; }
+# since 0.8.0-daybreak.4 Scribe asks once whether calls go to its cloud, in a card over the page some seconds after
+# it opens: a person answers it, and nothing behind it can be pressed until then
+cloud_card() { # cloud_card <seconds to wait for it>
+  "$DESK" has 'Save calls to cloud' "$1" > /dev/null 2>&1 || return 0
+  sleep 1; shot cloud-card; "$DESK" press Continue 5 > /dev/null 2>&1 && log 'answered the question about Scribe Cloud'
+  sleep 3
+  if "$DESK" has 'Save calls to cloud' 1 > /dev/null 2>&1; then log 'NOTE: the cloud card stayed after Continue; closed with Esc'; shot cloud-card-stayed; "$DESK" key 53; sleep 1; fi
+}
+space() { open "$APP"; sleep 4; cloud_card 1; }
 # the overlay panel stays open after a call and covers the right half of the Space: fold it to the
 # island first, as a person would before working in Settings
 settings() { "$DESK" press Minimize 3 > /dev/null 2>&1 && sleep 1; space; press 'Settings' 30 open-settings; }
@@ -296,7 +314,7 @@ onboarding)
   fi
   waitfor 'That is all of it*' 30 last || exit 1; sleep 1; shot 24-last
   press 'Open Scribe' 10 open-scribe || exit 1
-  sleep 6; shot 25-home
+  sleep 6; shot 25-home; cloud_card 25
   pkill -x TextEdit
   log 'ONBOARDING PASSED'
   ;;
@@ -322,6 +340,7 @@ call)
   sleep 5; shot 23-after-call
   open "$APP"; sleep 6; shot 24-space-after-call
   log 'CALL FINISHED'
+  [ ! -s "$OUT/asked-again.txt" ] || { log 'FAILED: the first call asked again for what the first run had allowed'; exit 1; }
   ;;
 settings)
   settings || exit 1
