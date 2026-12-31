@@ -123,10 +123,11 @@ jobs:
         if: inputs.feed == 'draft'
         run: |
           set -euo pipefail
-          for f in daybreak-mac.yml latest-mac.yml; do grep -q "^version: $VER_B$" "$RUNNER_TEMP/feed/$f"; done
+          for f in preview-mac.yml latest-mac.yml; do grep -q "^version: $VER_B$" "$RUNNER_TEMP/feed/$f"; done
+          cp "$RUNNER_TEMP/feed/latest-mac.yml" "$RUNNER_TEMP/feed/daybreak-mac.yml"   # what a Daybreak asks a plain feed for
           cd "$RUNNER_TEMP/feed" && nohup python3 -m http.server 8471 --bind 127.0.0.1 > "$OUT/feed-server.log" 2>&1 &
-          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8471/daybreak-mac.yml > /dev/null 2>&1 && break; sleep 0.5; done
-          curl -fsS http://127.0.0.1:8471/daybreak-mac.yml | head -3 | tee "$OUT/feed.txt"
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8471/preview-mac.yml > /dev/null 2>&1 && break; sleep 0.5; done
+          curl -fsS http://127.0.0.1:8471/preview-mac.yml | head -3 | tee "$OUT/feed.txt"
           Y=/Applications/Scribe.app/Contents/Resources/app-update.yml
           { echo "--- A's app-update.yml before"; cat "$Y"; } | tee -a "$OUT/feed.txt"
           # only the feed lines change: provider and where it points
@@ -176,7 +177,7 @@ jobs:
           sed 's/^/library in A: /' "$RUNNER_TEMP/lib.txt" | tee -a "$OUT/library.txt"
           # what a person does: press Restart on the update card (Cmd+Shift+H shows the overlay)
           # the Space's button says "Restart to apply the update", the overlay's card "Restart"
-          if "$DESK" press 'Restart|Restart to apply the update' 20 >> "$OUT/update.txt" 2>&1 || { "$DESK" key 4 cmd,shift; sleep 3; "$DESK" press 'Restart|Restart to apply the update' 20 >> "$OUT/update.txt" 2>&1; }; then
+          if "$DESK" axpress 'Restart|Restart to apply the update' 20 >> "$OUT/update.txt" 2>&1 || { "$DESK" key 4 cmd,shift; sleep 3; "$DESK" axpress 'Restart|Restart to apply the update' 20 >> "$OUT/update.txt" 2>&1; }; then
             echo 'pressed Restart' | tee -a "$OUT/update.txt"
           else
             echo 'no Restart button found: quitting instead (install on quit)' | tee -a "$OUT/update.txt"
@@ -187,6 +188,8 @@ jobs:
           fi
           for i in $(seq 1 60); do pgrep -f '/Applications/Scribe.app/Contents/MacOS' > /dev/null || break; sleep 1; done
           echo "A exited: $(pgrep -f '/Applications/Scribe.app/Contents/MacOS' > /dev/null && echo no || echo yes)" | tee -a "$OUT/update.txt"
+          tail -40 "$LOG" | grep -vE 'PROBE' | cut -c1-220 | sed 's/^/ | /' | tee -a "$OUT/update.txt"
+          grep -q 'Updater: restarting to install' "$LOG" && echo 'Restart reached the updater: yes' | tee -a "$OUT/update.txt"
           for i in $(seq 1 180); do
             [ "$(defaults read /Applications/Scribe.app/Contents/Info CFBundleShortVersionString 2>/dev/null)" = "$VER_B" ] && break
             sleep 1
@@ -211,7 +214,7 @@ jobs:
           OFF=$(stat -f %z "$LOG" 2>/dev/null || echo 0)
           NOW="$(defaults read /Applications/Scribe.app/Contents/Info CFBundleShortVersionString)"
           open /Applications/Scribe.app
-          for i in $(seq 1 90); do tail -c +$((OFF + 1)) "$LOG" 2>/dev/null | grep -q ENGINE_INTEGRITY && break; sleep 1; done
+          for i in $(seq 1 90); do tail -c +$((OFF + 1)) "$LOG" 2>/dev/null | grep -q MAC_PERMISSIONS && break; sleep 1; done
           sleep 3; screencapture -x "$OUT/shots/03-B-open.png"
           AGENT="$(pgrep -x SecurityAgent > /dev/null && echo 'yes: a keychain or password dialog is up' || echo no)"
           {
@@ -232,7 +235,7 @@ jobs:
             echo "microphone: the grant never reached A, so the carry-over was not tested (see tcc.txt)" | tee -a "$OUT/result.txt"
           fi
           pkill -f '/Applications/Scribe.app/Contents' 2> /dev/null
-          grep -q "installed version: $VER_B " "$OUT/result.txt" && grep -q 'running: yes' "$OUT/result.txt" && grep -q 'verified' "$OUT/result.txt" \
+          grep -q "installed version: $VER_B " "$OUT/result.txt" && grep -q 'running: yes' "$OUT/result.txt" && grep -q 'signature intact: yes' "$OUT/result.txt" && grep -q 'Restart reached the updater: yes' "$OUT/update.txt" \
             && grep -q 'password dialog after the update: no' "$OUT/result.txt" && grep -q 'SECRET_BOX helper key' "$OUT/result.txt"
 
       - name: 'Check 4b: a second start of to_tag'
@@ -242,7 +245,7 @@ jobs:
           LOG="$DATA/logs/debug.log"; sleep 3
           OFF=$(stat -f %z "$LOG" 2>/dev/null || echo 0)
           open /Applications/Scribe.app
-          for i in $(seq 1 90); do tail -c +$((OFF + 1)) "$LOG" 2>/dev/null | grep -q ENGINE_INTEGRITY && break; sleep 1; done
+          for i in $(seq 1 90); do tail -c +$((OFF + 1)) "$LOG" 2>/dev/null | grep -q MAC_PERMISSIONS && break; sleep 1; done
           sleep 15; screencapture -x "$OUT/shots/04-B-second.png"
           {
             echo "second start, running: $(pgrep -f '/Applications/Scribe.app/Contents/MacOS' > /dev/null && echo yes || echo no)"
@@ -251,7 +254,7 @@ jobs:
           } | tee "$OUT/second.txt"
           osascript -e 'tell application "Scribe" to quit' > /dev/null 2>&1; sleep 5
           pkill -f '/Applications/Scribe.app/Contents' 2> /dev/null
-          grep -q 'running: yes' "$OUT/second.txt" && grep -q 'integrity: .*verified' "$OUT/second.txt"
+          grep -q 'running: yes' "$OUT/second.txt" && grep -q 'permissions: .*MAC_PERMISSIONS' "$OUT/second.txt"
 
       - name: 'Check 5: every made-up call, note and task is still there after the second start'
         if: always()

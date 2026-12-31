@@ -171,6 +171,11 @@ case "systree":
   systemWide = true
   let lines = collect().map { "\($0.role)\t\($0.label.replacingOccurrences(of: "\n", with: " ").prefix(120))" }
   print(lines.joined(separator: "\n"))
+case "axpress":
+  // the button's own press, the way VoiceOver does it: works while the welcome screen lies over the page
+  guard let f = find(args[2], buttonsOnly: true, seconds: args.count > 3 ? Double(args[3])! : 10), let el = f.el else { print("no button: \(args[2])"); exit(1) }
+  let r = AXUIElementPerformAction(el, kAXPressAction as CFString)
+  print("axpress \(f.role) \"\(f.label)\": \(r.rawValue)"); if r != .success { exit(1) }
 case "click":
   click(CGPoint(x: Double(args[2])!, y: Double(args[3])!))
 case "tree":
