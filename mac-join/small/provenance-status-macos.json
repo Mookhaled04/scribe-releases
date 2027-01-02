@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "platform": "darwin",
+  "version": "27.2.0-preview.1",
+  "commit": "7d72c7f7864e37fb76cd54d8e7c559fbda32f646",
+  "policy": "attested",
+  "attested": true,
+  "bundle": "provenance-macos.jsonl",
+  "workflow_url": "https://github.com/Mookhaled04/scribe-releases/actions/runs/53296976813"
+}

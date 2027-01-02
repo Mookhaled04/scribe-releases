@@ -1,0 +1,11 @@
+version: 27.2.0-preview.1
+files:
+  - url: Meet-Scribe-27.2.0-preview.1-arm64-mac.zip
+    sha512: XD1mXildohSiH6HgZZvVVY1+FMlAHJB0fOS8iv/XITBbwmvKOIXfiNNhHINCHxv7TdHv+oZHSafgvnyPVLQ02g==
+    size: 235977391
+  - url: Meet-Scribe-27.2.0-preview.1-arm64.dmg
+    sha512: qTQ8wHUe0nZn26wywOSPPY6uf5v+0Br4edGma76rIt0B/34qIdWdhUXdUKhhS8onFCAzdh5uhQi88S+DEBxDqw==
+    size: 241199278
+path: Meet-Scribe-27.2.0-preview.1-arm64-mac.zip
+sha512: XD1mXildohSiH6HgZZvVVY1+FMlAHJB0fOS8iv/XITBbwmvKOIXfiNNhHINCHxv7TdHv+oZHSafgvnyPVLQ02g==
+releaseDate: '2027-01-02T12:32:10.195Z'

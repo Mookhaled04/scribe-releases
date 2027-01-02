@@ -18,7 +18,8 @@ jobs:
           gh run download 53296976813 -R "$R" -p '*mac*' -D run
           mkdir files
           # by their hash: these are the files the Mac tests ran, whatever the artifact calls them
-          while read -r h n; do f="$(find run -type f -exec sha256sum {} + | awk -v h="$h" '$1 == h {sub(/^[^ ]+ [ *]/, ""); print; exit}')"; [ -n "$f" ] || { echo "not in the run: $n"; find run -type f; exit 1; }; cp "$f" "files/$n"; done < <(tr -d '*' < mac-join/mac.txt)
+          find run mac-join/small -type f -exec sha256sum {} + > all.txt
+          while read -r h n; do f="$(awk -v h="$h" '$1 == h && !got {got = 1; sub(/^[^ ]+ [ *]/, ""); print}' all.txt)"; [ -n "$f" ] || { echo "not there: $n"; cat all.txt; exit 1; }; cp "$f" "files/$n"; done < <(tr -d '*' < mac-join/mac.txt)
           (cd files; tr -d '*' < ../mac-join/mac.txt | sha256sum -c -)
           up() { for i in 1 2 3; do gh release upload "$T" "$1" -R "$R" --clobber && return 0; sleep $((i*5)); done; exit 1; }
           have="$(gh release view "$T" -R "$R" --json assets -q '.assets[]|.name+" "+.digest')"
