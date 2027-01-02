@@ -357,10 +357,10 @@ settings)
   sleep 3; shot 30-settings
   failed=0
   # the pages since 0.8.0-daybreak.4 (views/settings_pages.js in the source repo)
-  for row in 'Plan & usage' 'You & people' Recording Notes Dictation AI Calendar 'Cloud & sharing' General Permissions 'Speech & hardware' 'Privacy & export' Storage 'Help & about'; do
+  for row in 'Plan & usage' 'You & people' Recording Notes Dictation AI Calendar 'Cloud & sharing' General Permissions 'Speech & hardware' 'Privacy & export' Storage 'Help & about' Changelog; do
     name="$(echo "$row" | tr -d '&' | tr -s ' ' | tr ' A-Z' '-a-z')"
-    # a Pro page's row is read with its tag ("Connectors Pro")
-    if press "$row|$row Pro" 20 "settings-$name"; then
+    # a page's row is read with what stands beside it ("Connectors Pro", "Plan & usage 10.6K")
+    if press "$row|$row *" 20 "settings-$name"; then
       sleep 3; shot "31-settings-$name"
       # the page that opened is the one asked for: its title, right of the list and near the top
       awk -F'\t' -v want="$row" '($1 == "AXStaticText" || $1 == "AXHeading") && $2 == want {split($3, r, " "); if (r[1] > 230 && r[2] < 200) ok = 1} END {exit !ok}' "$OUT/tree/31-settings-$name.txt" \
