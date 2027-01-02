@@ -1,9 +1,9 @@
 # Installs the public 0.5 on a clean Windows machine with made-up calls, updates it to the version
 # under test (its files are read from the release, draft or public), opens it, and checks every call.
-name: Windows update test
+name: Windows quick update test
 on:
   push:
-    branches: [win-update-test]
+    branches: [win-quick-test]
 permissions:
   contents: write   # reading a draft's files needs it
 env:
@@ -15,12 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { kind: clean, old: '' }
-          - { kind: update, old: v0.8.0-daybreak.4 }
-          - { kind: update, old: v27.1.2-preview.1 }
-          - { kind: update, old: v27.1.2-preview.1, way: installer }
-          - { kind: update, old: v27.1.2-preview.1, way: swap }
-          - { kind: update, old: v0.8.0-daybreak.4, way: installer }
+          - { kind: update, old: v0.8.0-daybreak.4, way: quick }
+          - { kind: update, old: v27.1.2-preview.1, way: quick }
     name: ${{ matrix.kind }} ${{ matrix.old }} ${{ matrix.way }}
     env: { OLD: '${{ matrix.old }}' }
     runs-on: windows-latest
@@ -43,7 +39,7 @@ jobs:
         run: ./win-update-test/run.ps1 -Kind ${{ matrix.kind }}
       - name: Update with the update window, as people do
         if: ${{ matrix.way }}
-        run: ./win-update-test/window.ps1 -Way ${{ matrix.way }}
+        run: ./win-update-test/quick.ps1
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with: { name: 'win-${{ matrix.kind }}${{ matrix.old }}${{ matrix.way }}', path: shots, if-no-files-found: warn }
