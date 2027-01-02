@@ -3,7 +3,7 @@
 name: Windows quick update test
 on:
   push:
-    branches: [win-2721-test]
+    branches: [win-quick-1654]
 permissions:
   contents: write   # reading a draft's files needs it
 env:
@@ -15,14 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { kind: update, old: v0.8.0-daybreak.4, way: first }
           - { kind: update, old: v27.2.0-preview.1, way: first }
-          - { kind: update, old: v0.8.0-daybreak.4, way: installer }
-          - { kind: update, old: v27.2.0-preview.1, way: installer }
-          - { kind: update, old: v27.2.0-preview.1, way: swap }
-          - { kind: update, old: v0.8.0-daybreak.4, way: '' }
-          - { kind: update, old: v27.2.0-preview.1, way: '' }
-          - { kind: clean, old: '', way: '' }
+          - { kind: clean, old: '', way: quick }
     name: ${{ matrix.kind }} ${{ matrix.old }} ${{ matrix.way }}
     env: { OLD: '${{ matrix.old }}' }
     runs-on: windows-latest
@@ -46,7 +40,7 @@ jobs:
       - name: Update with the update window, as people do
         if: ${{ matrix.way }}
         run: |
-          if ('${{ matrix.way }}' -eq 'first') { ./win-update-test/first.ps1 } else { ./win-update-test/window.ps1 -Way ${{ matrix.way }} }
+          if ('${{ matrix.way }}' -eq 'quick') { ./win-update-test/quick1654.ps1 } elseif ('${{ matrix.way }}' -eq 'first') { ./win-update-test/first.ps1 } else { ./win-update-test/window.ps1 -Way ${{ matrix.way }} }
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with: { name: 'win-${{ matrix.kind }}${{ matrix.old }}${{ matrix.way }}', path: shots, if-no-files-found: warn }
