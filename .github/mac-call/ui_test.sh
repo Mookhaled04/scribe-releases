@@ -124,8 +124,9 @@ put_beside() { # put_beside <step name>
   local menu='Side panel options|More|More options|Call options'
   press "$menu" 10 "$1-menu" || return 1
   sleep 1
-  if "$DESK" has 'Open at the side' 1 > /dev/null 2>&1; then
-    press 'Open at the side' 5 "$1-open-side" || return 1
+  # the menu's own item: since 27.2 the handle on the call's edge has the same name, and it was pressed instead
+  if ! "$DESK" has 'Put the call beside it*' 2 > /dev/null 2>&1 && "$DESK" has 'AXMenuItem:Open at the side' 1 > /dev/null 2>&1; then
+    press 'AXMenuItem:Open at the side' 5 "$1-open-side" || return 1
     sleep 3; press "$menu" 10 "$1-side-menu" || return 1
     sleep 1
   fi
@@ -174,6 +175,16 @@ cloud_card() { # cloud_card <seconds to wait for it>
   sleep 1; shot cloud-card; "$DESK" press Continue 5 > /dev/null 2>&1 && log 'answered the question about Scribe Cloud'
   sleep 3
   if "$DESK" has 'Save calls to cloud' 1 > /dev/null 2>&1; then log 'NOTE: the cloud card stayed after Continue; closed with Esc'; shot cloud-card-stayed; "$DESK" key 53; sleep 1; fi
+}
+# a quick update waits for a restart: a person presses it, and only then has what it fixed (27.2's first one gives a
+# call without an agent its End). Opened again by launch.sh, so the test's own sign-in and replay stay
+quick_update() {
+  space
+  "$DESK" has 'Restart to apply the update' 45 > /dev/null 2>&1 || { log 'no quick update waits'; return 0; }
+  quit_app || return 1
+  sleep 3; bash "$TOOLS/launch.sh" replay; sleep 8; space
+  waitfor 'Settings|Settings. *' 120 space-after-quick-update || return 1
+  log 'opened again with the quick update'
 }
 space() { open "$APP"; sleep 4; cloud_card 1; }
 # the overlay panel stays open after a call and covers the right half of the Space: fold it to the
@@ -317,6 +328,7 @@ onboarding)
   log 'ONBOARDING PASSED'
   ;;
 call)
+  quick_update || exit 1
   before="$(transcripts)"
   start_call 20-call || exit 1
   # the first recording asks once; later ones start straight away
