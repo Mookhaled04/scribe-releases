@@ -3,7 +3,7 @@
 name: Windows quick update test
 on:
   push:
-    branches: [win-quick-1654]
+    branches: [win-quick-1666]
 permissions:
   contents: write   # reading a draft's files needs it
 env:
@@ -39,7 +39,7 @@ jobs:
       - name: Update with the update window, as people do
         if: ${{ matrix.way }}
         run: |
-          if ('${{ matrix.way }}' -eq 'quick') { ./win-update-test/quick1654.ps1 } elseif ('${{ matrix.way }}' -eq 'first') { ./win-update-test/first.ps1 } else { ./win-update-test/window.ps1 -Way ${{ matrix.way }} }
+          if ('${{ matrix.way }}' -eq 'quick') { ./win-update-test/quick1666.ps1 } elseif ('${{ matrix.way }}' -eq 'first') { ./win-update-test/first.ps1 } else { ./win-update-test/window.ps1 -Way ${{ matrix.way }} }
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with: { name: 'win-${{ matrix.kind }}${{ matrix.old }}${{ matrix.way }}', path: shots, if-no-files-found: warn }
