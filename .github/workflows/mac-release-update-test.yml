@@ -201,7 +201,14 @@ jobs:
           # a full version with a quick update gets that one first, as on a person's Mac: Restart for it, then the full one comes
           if grep -q 'HotUpdater: staged' "$LOG" && ! grep -q 'Updater: New version .* has been downloaded' "$LOG"; then
             echo 'the quick update came first: pressing Restart for it' | tee -a "$OUT/update.txt"
-            "$DESK" axpress 'Restart|Restart to apply the update' 30 2>&1 | tee -a "$OUT/update.txt"
+            screencapture -x "$OUT/shots/02a-quick-waits.png"
+            # the Space's button, or the overlay's card (Cmd+Shift+H), as for the full one below
+            quick=''; for i in 1 2 3 4; do
+              "$DESK" axpress 'Restart|Restart to apply the update' 20 2>&1 | tee -a "$OUT/update.txt"
+              sleep 4; grep -q 'Updater: restarting to install .*[.]20[0-9]*[.][0-9]*' "$LOG" && { quick=yes; break; }
+              "$DESK" key 4 cmd,shift; sleep 3
+            done
+            echo "restarted into the quick update: ${quick:-no}" | tee -a "$OUT/update.txt"
             for i in $(seq 1 300); do grep -q 'Updater: New version .* has been downloaded' "$LOG" && break; sleep 2; done; sleep 15
             grep -E 'Updater: (Found|New) version' "$LOG" | cut -c1-200 | tee -a "$OUT/update.txt"
             screencapture -x "$OUT/shots/02a-A-quick.png"
