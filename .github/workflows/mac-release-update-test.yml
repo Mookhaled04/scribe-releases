@@ -198,6 +198,14 @@ jobs:
           grep -E 'update_' "$DATA/logs/events.jsonl" 2>/dev/null | tee -a "$OUT/update.txt"
           screencapture -x "$OUT/shots/02-A-downloaded.png"
           echo "A's permissions: $(grep MAC_PERMISSIONS "$LOG" | tail -1 | cut -c1-300)" | tee "$OUT/permissions-A.txt" | tee -a "$OUT/update.txt"
+          # a full version with a quick update gets that one first, as on a person's Mac: Restart for it, then the full one comes
+          if grep -q 'HotUpdater: staged' "$LOG" && ! grep -q 'Updater: New version .* has been downloaded' "$LOG"; then
+            echo 'the quick update came first: pressing Restart for it' | tee -a "$OUT/update.txt"
+            "$DESK" axpress 'Restart|Restart to apply the update' 30 2>&1 | tee -a "$OUT/update.txt"
+            for i in $(seq 1 300); do grep -q 'Updater: New version .* has been downloaded' "$LOG" && break; sleep 2; done; sleep 15
+            grep -E 'Updater: (Found|New) version' "$LOG" | cut -c1-200 | tee -a "$OUT/update.txt"
+            screencapture -x "$OUT/shots/02a-A-quick.png"
+          fi
           # the made-up calls in A, before the update: without them there the check after it says nothing
           for i in $(seq 1 60); do python3 .github/mac-update/old_library.py check "$DATA" > "$RUNNER_TEMP/lib.txt" 2>&1 && break; sleep 2; done
           sed 's/^/library in A: /' "$RUNNER_TEMP/lib.txt" | tee -a "$OUT/library.txt"
