@@ -18,7 +18,10 @@ jobs:
           - { kind: clean, old: '' }
           - { kind: update, old: v0.8.0-daybreak.4 }
           - { kind: update, old: v27.1.2-preview.1 }
-    name: ${{ matrix.kind }} ${{ matrix.old }}
+          - { kind: update, old: v27.1.2-preview.1, way: installer }
+          - { kind: update, old: v27.1.2-preview.1, way: swap }
+          - { kind: update, old: v0.8.0-daybreak.4, way: installer }
+    name: ${{ matrix.kind }} ${{ matrix.old }} ${{ matrix.way }}
     env: { OLD: '${{ matrix.old }}' }
     runs-on: windows-latest
     timeout-minutes: 20
@@ -36,7 +39,11 @@ jobs:
           $b = [Convert]::ToBase64String([Security.Cryptography.SHA512]::Create().ComputeHash([IO.File]::ReadAllBytes($f.FullName)))
           if (-not (Select-String -Path new\latest.yml -SimpleMatch $b)) { throw 'the update feed names another file' }
       - name: Install, open, check
+        if: ${{ !matrix.way }}
         run: ./win-update-test/run.ps1 -Kind ${{ matrix.kind }}
+      - name: Update with the update window, as people do
+        if: ${{ matrix.way }}
+        run: ./win-update-test/window.ps1 -Way ${{ matrix.way }}
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with: { name: 'win-${{ matrix.kind }}${{ matrix.old }}', path: shots, if-no-files-found: warn }
+        with: { name: 'win-${{ matrix.kind }}${{ matrix.old }}${{ matrix.way }}', path: shots, if-no-files-found: warn }
