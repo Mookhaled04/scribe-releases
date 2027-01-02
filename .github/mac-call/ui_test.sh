@@ -537,7 +537,8 @@ dictate)
   typed() { DESK_ONLY=com.apple.TextEdit "$DESK" systree | awk -F'\t' '$1 == "AXTextArea" {print $2}'; }
   talk() { # talk <seconds> <screenshot>: hold Option+Space while the line plays into the microphone
     say_on_film "$1" "Holding ⌥ Space and saying: “${WORDS}”"
-    (sleep 1; AUDIODEV="BlackHole 2ch" play -q "$OUT/dictate.wav" > "$OUT/play-dictate.log" 2>&1) & local v=$!
+    # never longer than 15 s: macOS holds every sound while its question is unanswered, and this waited 20 minutes once
+    (sleep 1; AUDIODEV="BlackHole 2ch" perl -e 'alarm 15; exec @ARGV' "$(command -v play)" -q "$OUT/dictate.wav" > "$OUT/play-dictate.log" 2>&1) & local v=$!
     (sleep 4; screencapture -x "$OUT/shots/$2.png") & local s=$!
     "$DESK" hold 49 alt "$1"; wait $v $s
   }
@@ -557,7 +558,9 @@ dictate)
   space; waitfor 'Allow Scribe to type' 20 typing-not-allowed || exit 1
   shot 90-dictation-not-allowed
   printf 'before' | pbcopy
-  textedit blocked; talk 8 91-talking-without-permission; sleep 1; shot 91-dictated-without-permission
+  # macOS can ask for Accessibility a moment late, over the page: answered before talking, as a person would
+  textedit blocked; for i in 1 2 3; do pad; sleep 2; done
+  talk 8 91-talking-without-permission; sleep 1; shot 91-dictated-without-permission
   # Scribe was opened a moment ago, so this take loads the speech model first: 17 to 19 s on these Macs with
   # nothing else going on. Scribe itself gives a take 90 s. macOS's question stays up for the first minute.
   asked=$(date +%s); clip=before
