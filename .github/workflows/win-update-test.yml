@@ -7,7 +7,7 @@ on:
 permissions:
   contents: write   # reading a draft's files needs it
 env:
-  NEW: v27.1.2-preview.1
+  NEW: v27.2.0-preview.1
   GH_TOKEN: ${{ github.token }}
 jobs:
   test:
@@ -17,7 +17,7 @@ jobs:
         include:
           - { kind: clean, old: '' }
           - { kind: update, old: v0.8.0-daybreak.4 }
-          - { kind: update, old: v27.1.0-preview.1 }
+          - { kind: update, old: v27.1.2-preview.1 }
     name: ${{ matrix.kind }} ${{ matrix.old }}
     env: { OLD: '${{ matrix.old }}' }
     runs-on: windows-latest

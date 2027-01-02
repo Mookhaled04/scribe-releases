@@ -11,14 +11,16 @@ function Setup($file, $first) {
   if ($p.ExitCode -ne 0) { throw "$file exited $($p.ExitCode)" }
   if (-not (Test-Path $app)) { Get-ChildItem (Split-Path $dir) -ErrorAction SilentlyContinue | Out-String; throw "$file installed nothing in $dir" }
 }
-function CloseApp { Get-Process 'Meet Scribe' -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 4 }
+# 27.2 runs as Scribe.exe; Meet Scribe.exe stays and opens it
+function Running { @(Get-Process 'Scribe', 'Meet Scribe' -ErrorAction SilentlyContinue) }
+function CloseApp { Get-Process 'Scribe', 'Meet Scribe', 'Scribe Engine' -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 4 }
 function Logs($n) { New-Item -ItemType Directory -Force "shots\$n" | Out-Null; Get-ChildItem "$data\logs", $ud -Filter *.log -Recurse -ErrorAction SilentlyContinue | Copy-Item -Destination "shots\$n" -ErrorAction SilentlyContinue; Copy-Item "$data\logs\migration-v4.json" "shots\$n" -ErrorAction SilentlyContinue }
 if ($Kind -eq 'update') {
   python win-update-test\old_library.py make $data
   Setup (Get-Item old\*.exe).FullName ''
   "installed: $((Get-Item $app).VersionInfo.ProductVersion)"
   Start-Process $app; Start-Sleep 40; Shot '1-old'
-  if (-not (Get-Process 'Meet Scribe' -ErrorAction SilentlyContinue)) { throw 'the old Scribe did not stay open' }
+  if (-not (Running)) { throw 'the old Scribe did not stay open' }
   Get-Content "$ud\last-version.json" -ErrorAction SilentlyContinue
   CloseApp; Logs 'old'
   Setup (Get-Item new\*.exe).FullName '--updated '   # as electron-updater runs it
@@ -28,11 +30,11 @@ $before = Get-Date
 Start-Process $app
 foreach ($i in 1..30) { Start-Sleep 3; if ($Kind -eq 'clean' -and $i -ge 12) { break }; if ($Kind -eq 'update' -and (Test-Path "$data\logs\migration-v4.json")) { Start-Sleep 12; break } }
 Shot '2-new'
-$alive = @(Get-Process 'Meet Scribe' -ErrorAction SilentlyContinue).Count
+$alive = (Running).Count; Running | Group-Object Name | ForEach-Object { "  $($_.Count) x $($_.Name)" }
 "processes: $alive"; $v = (Get-Content "$ud\last-version.json" -Raw | ConvertFrom-Json).version; "version that ran: $v"
 Get-Content "$data\logs\migration-v4.json" -ErrorAction SilentlyContinue
 Logs 'new'
-if (-not $alive) { throw 'Scribe 0.8 did not stay open' }
+if (-not $alive) { throw 'the new Scribe did not stay open' }
 if ("v$v" -ne $env:NEW) { throw "expected $env:NEW, ran $v" }
 if ($Kind -eq 'update') {
   python win-update-test\old_library.py check $data; if ($LASTEXITCODE) { throw 'calls are missing after the update' }
