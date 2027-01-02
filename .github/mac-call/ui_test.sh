@@ -135,7 +135,8 @@ put_beside() { # put_beside <step name>
 end_call() { # end_call <step name>
   "$DESK" press Dismiss 1 > /dev/null 2>&1 && { log 'closed a message'; sleep 1; }
   press 'End the call|End meeting' 20 "$1-1" || return 1
-  sleep 1; press 'End call|End meeting' 5 "$1-2"
+  # the question's button: "Stop Scribe" since 27.2
+  sleep 1; press 'Stop Scribe|End call|End meeting' 5 "$1-2"
 }
 # the overlay as a person finds it: open already, folded to the island at the top (click it), or
 # hidden (⇧⌘H). ⇧⌘H on the folded island hides it instead, so the island is clicked first.
@@ -229,13 +230,9 @@ onboarding)
   for i in $(seq 1 150); do "$DESK" has 'Pause|Resume|Try again' 1 > /dev/null 2>&1 || break; sleep 9; done
   if "$DESK" has 'Pause|Resume|Try again' 1 > /dev/null 2>&1; then log 'FAILED: the speech files did not finish'; shot fail-speech-files; exit 1; fi
   shot 04-files-ready
-  press 'Next' 20 name-next || exit 1
-  waitfor 'Is this you?' 20 face || exit 1; sleep 1; press 'Face 3' 10 face-pick; sleep 2; shot 05-face
+  # since 27.2 the name and the face are one page, and the languages and kinds of calls are not asked
+  press 'Face 3' 20 face-pick || exit 1; sleep 2; shot 05-face
   press 'That’s me' 10 face-next || exit 1
-  waitfor 'What do you speak in your calls?' 20 languages || exit 1; sleep 1; shot 06-languages
-  press 'Next' 10 languages-next || exit 1
-  waitfor 'What calls do you have?' 20 kinds || exit 1; sleep 2; shot 07-kinds
-  press 'Skip' 20 kinds-skip || exit 1
 
   waitfor 'Now say hi' 20 say-hi || exit 1
   sleep 3; sysallow onboarding-microphone 20       # a new Mac asks once whether Scribe may use the microphone
