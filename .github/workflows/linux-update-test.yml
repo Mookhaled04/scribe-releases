@@ -8,12 +8,12 @@ permissions:
   contents: read
   actions: read
 env:
-  VERSION: 27.1.2-preview.1
-  BUILD_RUN: '52977432007'
+  VERSION: 27.2.0-preview.1
+  BUILD_RUN: '53296976813'
   GH_TOKEN: ${{ github.token }}
 jobs:
   ubuntu:
-    strategy: { fail-fast: false, matrix: { old: [v0.8.0-daybreak.4, v27.1.0-preview.1] } }
+    strategy: { fail-fast: false, matrix: { old: [v0.8.0-daybreak.4, v27.1.2-preview.1] } }
     env: { OLD: '${{ matrix.old }}' }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -30,7 +30,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with: { name: 'ubuntu-${{ matrix.old }}', path: shots }
   fedora:
-    strategy: { fail-fast: false, matrix: { old: [v0.8.0-daybreak.4, v27.1.0-preview.1] } }
+    strategy: { fail-fast: false, matrix: { old: [v0.8.0-daybreak.4, v27.1.2-preview.1] } }
     env: { OLD: '${{ matrix.old }}' }
     runs-on: ubuntu-24.04
     timeout-minutes: 25
