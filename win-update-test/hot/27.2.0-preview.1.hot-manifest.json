@@ -2,7 +2,7 @@
   "version": "27.2.0-preview.1.1",
   "runtimeVersion": "27.2.0-preview.1",
   "channel": "daybreak",
-  "publishedAt": "2027-01-02T13:20:42.171Z",
+  "publishedAt": "2027-01-02T13:28:26.518Z",
   "files": [
     {
       "name": "src.hot.gz",
@@ -11,8 +11,8 @@
     },
     {
       "name": "ui.hot.gz",
-      "sha256": "39e1a7818504cc8a266f2f4eaaa5c69a40e983453fda40e2d85fbe53a3dd4799",
-      "size": 698177
+      "sha256": "c9115ce020c8fc87bafa90b06ef11015ac6c1ff4b11cfee372ac2ac716063c45",
+      "size": 882628
     },
     {
       "name": "py.hot.gz",
@@ -20,5 +20,5 @@
       "size": 57
     }
   ],
-  "signature": "Gc+1Eklm9t1I5Seij0BXS0ut5FKg7PtDm62lyhSrdG6lk3cGg0n02wakGI/rfwt/RJRZeznFAMG07LzqYKT2BA=="
+  "signature": "AAfx2IY15Tz+gUJAsvS45m6xcV7lgvrzvT+ZfmaI/0FpuZRnRWdhpHS2Q6KxBbDw8XjTGSxWGREiq7l7S1EmDA=="
 }
