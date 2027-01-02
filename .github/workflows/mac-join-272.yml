@@ -1,0 +1,32 @@
+# The tested Mac files of 27.2 (run 53296976813) onto its public release, the update feeds last.
+name: Mac joins 27.2
+on:
+  push:
+    branches: [mac-join-272]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  join:
+    runs-on: ubuntu-24.04
+    env: { T: v27.2.0-preview.1, V: 27.2.0-preview.1, R: '${{ github.repository }}', GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - run: |
+          set -euo pipefail
+          gh run download 53296976813 -R "$R" -p '*mac*' -D run
+          mkdir files
+          # by their hash: these are the files the Mac tests ran, whatever the artifact calls them
+          while read -r h n; do f="$(find run -type f -exec sha256sum {} + | awk -v h="$h" '$1 == h {sub(/^[^ ]+ [ *]/, ""); print; exit}')"; [ -n "$f" ] || { echo "not in the run: $n"; find run -type f; exit 1; }; cp "$f" "files/$n"; done < <(tr -d '*' < mac-join/mac.txt)
+          (cd files; tr -d '*' < ../mac-join/mac.txt | sha256sum -c -)
+          up() { for i in 1 2 3; do gh release upload "$T" "$1" -R "$R" --clobber && return 0; sleep $((i*5)); done; exit 1; }
+          have="$(gh release view "$T" -R "$R" --json assets -q '.assets[]|.name+" "+.digest')"
+          for f in Meet-Scribe-$V-arm64.dmg Meet-Scribe-$V-arm64-mac.zip Meet-Scribe-$V-arm64-mac.zip.blockmap build-manifest-macos.json provenance-status-macos.json provenance-macos.jsonl; do
+            grep -q "^$f sha256:$(sha256sum "files/$f" | cut -d' ' -f1)$" <<< "$have" && { echo "there already: $f"; continue; }; up "files/$f"; done
+          up mac-join/SHA256SUMS.txt; up files/latest-mac.yml; up files/preview-mac.yml
+          gh release edit "$T" -R "$R" --notes-file mac-join/body.md
+          gh release view "$T" -R "$R" --json isDraft,assets -q '.isDraft,(.assets|length)'
+          gh release view "$T" -R "$R" --json assets -q '.assets[]|(.digest|sub("sha256:";""))+" "+.name' | sort > now.txt
+          tr -d '*' < mac-join/SHA256SUMS.txt | tr -s ' ' | sort | comm -23 - now.txt | sed 's/^/MISMATCH /' | tee bad.txt; [ ! -s bad.txt ]
+          echo JOINED

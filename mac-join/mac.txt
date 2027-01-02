@@ -1,0 +1,8 @@
+c17b3d14a8ea2c2d4074bcd81969e2fc47472e1fb2b09677074b5a462d2a1dc1  Meet-Scribe-27.2.0-preview.1-arm64.dmg
+6ac8fde065cca92c57616e2add38bb0aeb607f6fd3c90d7ef1d19fe699f398a9  Meet-Scribe-27.2.0-preview.1-arm64-mac.zip
+d538017cdadf23d57bdea1aac3178a5a77e7018cfd23bcb0ac7707325d9625df  Meet-Scribe-27.2.0-preview.1-arm64-mac.zip.blockmap
+b5d10ac8b6d7a944e98a9b50112d5927160ca7c778eb1f5d1392c4d7ef438095  build-manifest-macos.json
+0f85e5d2f83ed5a8f26579306dd47d02d9066a2cf27fea3d935faeaf89e23c7a  provenance-status-macos.json
+8a9daca911a944d894383ecf50bc3aa83fd9dd3c23228ec75eac3b5e4c6fba0a  provenance-macos.jsonl
+1081e19c01738572bf61355ca8f3d6d87fdac307eca6a8c32844c347cad51752  latest-mac.yml
+1081e19c01738572bf61355ca8f3d6d87fdac307eca6a8c32844c347cad51752  preview-mac.yml
