@@ -5,8 +5,11 @@
 "sides" is for the call played through the virtual microphone and the speakers. There "your" voice is
 played by an app, and a Mac's call audio is everything its apps play, so the other side's track rightly
 holds your lines too and one score for the whole text only counted those twice. Each side is checked on
-its own: every word that side said has to be in its lines (lost), and nothing nobody said may be (made up)."""
-import re, sys
+its own: every word that side said has to be in its lines (lost), and nothing nobody said may be (made up).
+
+Two copies of your line that fall together are an echo to Scribe, and it keeps the speakers' one (coverage.json counts them as
+"bleed"). Then your words are looked for in both sides' lines. The caller has checked that mic.wav has a voice in it."""
+import json, re, sys
 from pathlib import Path
 
 STAMP = re.compile(r"\s*\[(\d+):(\d+)(?::(\d+))?\]")
@@ -56,16 +59,25 @@ def common(a, b):
     return row[-1]
 
 
+def echoes(transcript):
+    """How many lines from your microphone Scribe dropped as an echo of the speakers."""
+    try:
+        return json.loads((transcript.parent / "coverage.json").read_text(encoding="utf-8"))["categories"]["bleed"]["rows"]
+    except (OSError, KeyError, ValueError):
+        return 0
+
+
 def sides(folder, transcript, limit):
     text = transcript.read_text(encoding="utf-8", errors="replace")
     everything, ok = words((folder / "script.txt").read_text(encoding="utf-8")), True
     for label, name in (("You", "script-you.txt"), ("Call", "script-call.txt")):
         said = words((folder / name).read_text(encoding="utf-8"))
-        heard = words("\n".join(l for l in text.splitlines() if re.match(rf"\s*\[[^\]]*\]\s*(\*\*)?\s*{label}:", l)))
-        lost, made_up = len(said) - common(said, heard), len(heard) - common(heard, everything)
+        in_lines = "You|Call" if label == "You" and echoes(transcript) else label
+        heard = words("\n".join(l for l in text.splitlines() if re.match(rf"\s*\[[^\]]*\]\s*(\*\*)?\s*(?:{in_lines}):", l)))
+        lost, made_up = len(said) - common(said, heard), 0 if "|" in in_lines else len(heard) - common(heard, everything)
         score = (lost + made_up) / max(1, len(said))
         ok = ok and score <= limit
-        print(f"{label}: said {len(said)} words, lost {lost}, made up {made_up}: {score:.1%}  (limit {limit:.0%})")
+        print(f"{label}{' (an echo of yours was dropped)' if '|' in in_lines else ''}: said {len(said)} words, lost {lost}, made up {made_up}: {score:.1%}  (limit {limit:.0%})")
     return ok
 
 

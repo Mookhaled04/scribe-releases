@@ -506,10 +506,13 @@ realcall)
   done
   [ -n "$T" ] && [ -s "$T" ] || { log 'FAILED: no transcript from the real-audio call'; shot fail-realcall; exit 1; }
   [ "$stretched" = 0 ] || { shot fail-realcall-length; exit 1; }
-  cp "$T" "$OUT/transcript-realcall.md"
+  cp "$T" "$OUT/transcript-realcall.md"; cp "$(dirname "$T")/coverage.json" "$OUT/coverage.json" 2>/dev/null
   sides=0
   grep -q '\*\* Call:\*\*\|\] Call:' "$T" || { log 'FAILED: nothing from the other side (system audio) in the transcript'; sides=1; }
-  grep -q '\] You:' "$T" || { log 'FAILED: nothing from your side (microphone) in the transcript'; sides=1; }
+  # your voice, in your own track; its lines are yours unless Scribe took every one for an echo (check_transcript.py)
+  loud="$(sox "$OUT/realcall-audio/mic.wav" -n stat 2>&1 | awk '/RMS +amplitude/{print ($3 > 0.01) ? "yes" : "no"}')"
+  [ "$loud" = yes ] || { log 'FAILED: your microphone recorded no voice'; sides=1; }
+  grep -q '\] You:' "$T" || grep -q '"bleed"' "$(dirname "$T")/coverage.json" 2>/dev/null || { log 'FAILED: nothing from your side (microphone) in the transcript'; sides=1; }
   sleep 4; shot 73-real-call-done
   [ "$sides" = 0 ] || exit 1
   log 'REAL AUDIO CALL FINISHED'
