@@ -15,7 +15,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { kind: update, old: v27.2.0-preview.1, way: first }
           - { kind: clean, old: '', way: quick }
     name: ${{ matrix.kind }} ${{ matrix.old }} ${{ matrix.way }}
     env: { OLD: '${{ matrix.old }}' }

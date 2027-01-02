@@ -10,7 +10,7 @@ $env:SCRIBE_HOT_UPDATE_LOCAL = '1'; $env:SCRIBE_HOT_UPDATE_URL = 'http://127.0.0
 $p = Start-Process (Get-Item new\*.exe).FullName -ArgumentList "/S /currentuser /D=$dir" -PassThru -Wait; if ($p.ExitCode) { throw 'setup failed' }
 Start-Process $exe; Start-Sleep 35; "first: $(Running)"; if ((Running) -ne '27.2.1-preview.1') { throw 'FAILED: not plain 27.2.1' }; Shot '1-plain'; CloseApp
 Start-Process python -ArgumentList '-m http.server 47890 --bind 127.0.0.1 --directory win-update-test/hot1654' -WindowStyle Hidden -RedirectStandardError "$PWD\shots\feed.log"; Start-Sleep 3
-$env:SCRIBE_HOT_UPDATE_URL = 'http://127.0.0.1:47890/'
+Remove-Item Env:SCRIBE_HOT_UPDATE_URL, Env:SCRIBE_HOT_UPDATE_LOCAL   # the public feed, as people have it
 Start-Process $exe; $ok = $false; foreach ($i in 1..40) { Start-Sleep 3; if (Get-ChildItem "$ud\hot-updates" -Recurse -Filter '*ui.hot.gz' -ErrorAction SilentlyContinue | Where-Object FullName -like "*$want*") { $ok = $true; "arrived after $($i * 3) s"; break } }
 if (-not $ok) { Shot '2-none'; throw 'FAILED: the quick update did not arrive' }
 Start-Sleep 6; CloseApp
