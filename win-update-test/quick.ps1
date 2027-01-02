@@ -6,9 +6,7 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 function Shot($n) { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($i); try { $g.CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save("$PWD\shots\$n.png") } catch { "no picture: $_" } }
 function CloseApp { Get-Process 'Meet Scribe', 'Scribe Engine' -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 4 }
 function Logs { Get-ChildItem "$data\logs\debug.log", "$ud\*.log", "$ud\logs\debug.log" -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_ } }
-Start-Process python -ArgumentList '-m http.server 47890 --bind 127.0.0.1 --directory win-update-test/hot' -WindowStyle Hidden
-Start-Sleep 3; "feed: $((Invoke-WebRequest 'http://127.0.0.1:47890/27.2.0-preview.1.hot-manifest.json').StatusCode)"
-$env:SCRIBE_HOT_UPDATE_URL = 'http://127.0.0.1:47890/'; $env:SCRIBE_HOT_UPDATE_LOCAL = '1'
+"the public feed"
 $p = Start-Process (Get-Item old\*.exe).FullName -ArgumentList "/S /currentuser /D=$dir" -PassThru -Wait; if ($p.ExitCode) { throw 'old setup failed' }
 Start-Process $exe; Start-Sleep 30; "1 running: $((Get-Content "$ud\last-version.json" -Raw))"; CloseApp
 $tmp = New-Item -ItemType Directory (Join-Path $env:TEMP 'scribe-update-quick'); Copy-Item "$dir\resources\engine\setup\ScribeSetup.exe" $tmp
